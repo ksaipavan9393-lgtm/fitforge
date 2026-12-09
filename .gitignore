@@ -1,0 +1,47 @@
+# See https://github.com/github/gitignore/blob/main/node.gitignore
+node_modules/
+/.packages/
+/.pnpm-debug.log
+
+# Logs
+logs/
+*.log
+
+# Dependency files
+/ yarn.lock
+/p package-lock.json
+
+# Environment variables
+.env*
+!.env.example
+
+# Editor directories and files
+/.vscode/
+/.bundle/
+/coverage/
+
+# Skills directory (agent-installed skills)
+.agents/
+.agent/
+
+# Skill lock file (keep or remove depending on workflow)
+skills-lock.json
+
+# Temp files
+/tmp/
+/*.tmp
+
+# SQLite & .NET build outputs
+*.db
+*.db-wal
+*.db-shm
+bin/
+obj/
+.expo/
+.reticle/
+TestResults/
+
+# Runtime artifacts
+/.cache/
+/dist/
+/build/

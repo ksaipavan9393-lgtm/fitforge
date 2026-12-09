@@ -1,0 +1,81 @@
+using System.Security.Claims;
+using FitForge.Application.Nutrition;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+
+namespace FitForge.API.Controllers;
+
+[ApiController]
+[Route("api/nutrition")]
+[Produces("application/json")]
+[Authorize]
+public class NutritionController : ControllerBase
+{
+    private readonly IFoodService _foodService;
+
+    public NutritionController(IFoodService foodService)
+    {
+        _foodService = foodService;
+    }
+
+    private int? TryGetUserId()
+    {
+        var raw = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        return int.TryParse(raw, out var id) && id > 0 ? id : null;
+    }
+
+    [HttpGet("foods")]
+    [HttpGet("/api/foods")]
+    [AllowAnonymous]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public async Task<ActionResult<IEnumerable<FoodItemDto>>> GetFoods(
+        [FromQuery] string? q = null,
+        [FromQuery] string? category = null,
+        [FromQuery] int limit = 300,
+        CancellationToken cancellationToken = default)
+    {
+        var foods = await _foodService.SearchFoodsAsync(q, category, TryGetUserId(), limit, cancellationToken);
+        return Ok(foods);
+    }
+
+    [HttpPost("foods/custom")]
+    [HttpPost("/api/foods/custom")]
+    [Authorize]
+    [ProducesResponseType(StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<FoodItemDto>> CreateCustomFood([FromBody] CreateCustomFoodRequest request)
+    {
+        if (!ModelState.IsValid)
+            return BadRequest(ModelState);
+
+        var userId = TryGetUserId();
+        if (!userId.HasValue)
+            return Unauthorized(new { error = "Authentication required." });
+
+        var created = await _foodService.CreateCustomFoodAsync(userId.Value, request);
+        return Created("", created);
+    }
+
+    [HttpGet("foods/{name}")]
+    [AllowAnonymous]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult<FoodItemDto> GetFoodByName(string name)
+    {
+        var food = _foodService.GetFoodByName(name);
+
+        if (food == null)
+            return NotFound(new { error = "Food not found" });
+
+        return Ok(food);
+    }
+
+    [HttpGet("category/{category}")]
+    [AllowAnonymous]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult<IEnumerable<FoodItemDto>> GetFoodsByCategory(string category)
+    {
+        var foods = _foodService.GetFoodsByCategory(category);
+        return Ok(foods);
+    }
+}

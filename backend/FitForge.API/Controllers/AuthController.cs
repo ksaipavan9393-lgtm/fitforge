@@ -1,0 +1,637 @@
+using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
+using FitForge.Application.Auth;
+using FitForge.Domain;
+using FitForge.Infrastructure;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Hosting;
+
+namespace FitForge.API.Controllers;
+
+[ApiController]
+[Route("api/auth")]
+[Produces("application/json")]
+public class AuthController : ControllerBase
+{
+    private const int MaxFailedAttempts = 5;
+    private static readonly TimeSpan LockoutDuration = TimeSpan.FromMinutes(15);
+    private const string DisabledGuestHash = "!GUEST_ACCOUNT_NO_PASSWORD!";
+
+    private readonly IAuthService _authService;
+    private readonly FitForgeDbContext _context;
+    private readonly IWebHostEnvironment _env;
+
+    public AuthController(IAuthService authService, FitForgeDbContext context, IWebHostEnvironment env)
+    {
+        _authService = authService;
+        _context = context;
+        _env = env;
+    }
+
+    public record ForgotPasswordRequest([Required, EmailAddress] string Email);
+    public record ResetPasswordRequest([Required, EmailAddress] string Email, [Required] string Token, [Required, MinLength(8)] string NewPassword);
+    public record GuestSessionRequest([Required, MinLength(16), MaxLength(128)] string DeviceId);
+
+    [HttpPost("guest")]
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public IActionResult CreateOrResumeGuest([FromBody] GuestSessionRequest request)
+    {
+        if (!ModelState.IsValid || string.IsNullOrWhiteSpace(request.DeviceId))
+            return BadRequest(new { error = "Valid deviceId (min 16 characters) is required." });
+
+        var deviceHash = HashToken(request.DeviceId.Trim());
+        var guestEmail = $"guest_{deviceHash[..24].ToLowerInvariant()}@fitforge.guest";
+
+        var user = _context.Users.FirstOrDefault(u => u.Email == guestEmail);
+        var refreshToken = _authService.GenerateRefreshToken();
+        var expiryUtc = DateTime.UtcNow.AddDays(30);
+
+        if (user == null)
+        {
+            user = new User
+            {
+                Email = guestEmail,
+                FullName = "FitForge Athlete",
+                PasswordHash = DisabledGuestHash,
+                IsEmailConfirmed = true,
+                RefreshToken = refreshToken,
+                RefreshTokenExpiryTime = expiryUtc,
+                LastLogin = DateTime.UtcNow
+            };
+            _context.Users.Add(user);
+            _context.SaveChanges();
+        }
+        else
+        {
+            user.RefreshToken = refreshToken;
+            user.RefreshTokenExpiryTime = expiryUtc;
+            user.LastLogin = DateTime.UtcNow;
+            _context.SaveChanges();
+        }
+
+        _context.RefreshTokens.Add(new RefreshToken
+        {
+            UserId = user.Id,
+            Token = refreshToken,
+            Expires = expiryUtc,
+            IsRevoked = false
+        });
+        _context.SaveChanges();
+
+        var (signingCredentials, _) = _authService.GetSigningCredentials();
+        var claims = new List<Claim>
+        {
+            new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
+            new Claim(ClaimTypes.Email, user.Email),
+            new Claim(ClaimTypes.Name, user.FullName ?? "FitForge Athlete"),
+            new Claim("user_type", "guest")
+        };
+        var accessToken = _authService.GenerateAccessToken(signingCredentials, claims);
+
+        return Ok(new
+        {
+            accessToken,
+            refreshToken,
+            expiresIn = 3600,
+            user.Id,
+            user.Email,
+            user.FullName,
+            isGuest = true,
+            user = new { user.Id, user.Email, user.FullName, isGuest = true }
+        });
+    }
+
+    [HttpPost("register")]
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
+    [ProducesResponseType(StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public IActionResult Register([FromBody] RegisterRequest request)
+    {
+        if (!ModelState.IsValid)
+            return BadRequest(ModelState);
+
+        var normalizedEmail = request.Email.Trim().ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(normalizedEmail) || string.IsNullOrWhiteSpace(request.Password) || request.Password.Length < 8)
+            return BadRequest(new { error = "Valid email and password (min 8 characters) are required" });
+
+        if (_context.Users.Any(u => u.Email.ToLower() == normalizedEmail))
+            return Conflict(new { error = "Email is already registered" });
+
+        string hashedPassword = HashPassword(request.Password);
+        var refreshToken = _authService.GenerateRefreshToken();
+        var expiryUtc = DateTime.UtcNow.AddDays(30);
+
+        var user = new User
+        {
+            Email = normalizedEmail,
+            FullName = request.FullName?.Trim() ?? string.Empty,
+            PasswordHash = hashedPassword,
+            IsEmailConfirmed = true,
+            RefreshToken = refreshToken,
+            RefreshTokenExpiryTime = expiryUtc
+        };
+
+        _context.Users.Add(user);
+        _context.SaveChanges();
+
+        _context.RefreshTokens.Add(new RefreshToken
+        {
+            UserId = user.Id,
+            Token = refreshToken,
+            Expires = expiryUtc,
+            IsRevoked = false
+        });
+        _context.SaveChanges();
+
+        var accessToken = _authService.GenerateNewAccessToken(user);
+
+        return Created("", new
+        {
+            accessToken,
+            refreshToken,
+            expiresIn = 3600,
+            user.Id,
+            user.Email,
+            user.FullName,
+            user = new { user.Id, user.Email, user.FullName }
+        });
+    }
+
+    [HttpPost("login")]
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status423Locked)]
+    public IActionResult Login([FromBody] LoginRequest request)
+    {
+        if (!ModelState.IsValid)
+            return BadRequest(ModelState);
+
+        var normalizedEmail = request.Email.Trim().ToLowerInvariant();
+        var user = _context.Users.FirstOrDefault(u => u.Email.ToLower() == normalizedEmail);
+
+        if (user == null)
+            return Unauthorized(new { error = "Invalid credentials" });
+
+        if (user.IsLockedOut && user.LockEndTime.HasValue)
+        {
+            if (user.LockEndTime.Value > DateTime.UtcNow)
+            {
+                return StatusCode(StatusCodes.Status423Locked, new
+                {
+                    error = "Account temporarily locked due to multiple failed attempts. Try again later."
+                });
+            }
+            user.IsLockedOut = false;
+            user.LockEndTime = null;
+            user.FailedLoginAttempts = 0;
+        }
+
+        if (user.PasswordHash == DisabledGuestHash || !VerifyPassword(request.Password, user.PasswordHash, out var needsRehash))
+        {
+            user.FailedLoginAttempts++;
+            if (user.FailedLoginAttempts >= MaxFailedAttempts)
+            {
+                user.IsLockedOut = true;
+                user.LockEndTime = DateTime.UtcNow.Add(LockoutDuration);
+            }
+            user.LastModifiedOn = DateTime.UtcNow;
+            _context.SaveChanges();
+            return Unauthorized(new { error = "Invalid credentials" });
+        }
+
+        if (!user.IsEmailConfirmed)
+            return Unauthorized(new { error = "Email not confirmed" });
+
+        if (needsRehash)
+        {
+            user.PasswordHash = HashPassword(request.Password);
+        }
+
+        user.FailedLoginAttempts = 0;
+        user.IsLockedOut = false;
+        user.LockEndTime = null;
+
+        var (signingCredentials, _) = _authService.GetSigningCredentials();
+        var claims = new List<Claim>
+        {
+            new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
+            new Claim(ClaimTypes.Email, user.Email),
+            new Claim(ClaimTypes.Name, user.FullName ?? ""),
+            new Claim("user_type", "registered")
+        };
+
+        var accessToken = _authService.GenerateAccessToken(signingCredentials, claims);
+        var refreshToken = _authService.GenerateRefreshToken();
+        var expiryUtc = DateTime.UtcNow.AddDays(30);
+
+        user.RefreshToken = refreshToken;
+        user.RefreshTokenExpiryTime = expiryUtc;
+        user.LastLogin = DateTime.UtcNow;
+
+        _context.RefreshTokens.Add(new RefreshToken
+        {
+            UserId = user.Id,
+            Token = refreshToken,
+            Expires = expiryUtc,
+            IsRevoked = false
+        });
+        _context.SaveChanges();
+
+        return Ok(new
+        {
+            accessToken,
+            refreshToken,
+            expiresIn = 3600,
+            user.Id,
+            user.Email,
+            user.FullName,
+            user = new { user.Id, user.Email, user.FullName }
+        });
+    }
+
+    [HttpPost("refresh")]
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public IActionResult Refresh([FromBody] TokenRequest request)
+    {
+        var principal = _authService.GetPrincipalFromExpiredToken(request.AccessToken);
+        if (principal == null)
+            return Unauthorized(new { error = "Invalid access token" });
+
+        var userIdRaw = principal.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        if (!int.TryParse(userIdRaw, out var userId) || userId <= 0)
+            return Unauthorized(new { error = "Invalid access token claims" });
+
+        var user = _context.Users.FirstOrDefault(u => u.Id == userId);
+        if (user == null)
+            return Unauthorized(new { error = "User not found" });
+
+        var storedToken = _context.RefreshTokens
+            .FirstOrDefault(r => r.UserId == userId && r.Token == request.RefreshToken);
+
+        bool tokenValid = false;
+        if (storedToken != null)
+        {
+            if (storedToken.IsRevoked || storedToken.Expires < DateTime.UtcNow)
+            {
+                // Revoke active chain on suspected token reuse
+                var activeTokens = _context.RefreshTokens.Where(r => r.UserId == userId && !r.IsRevoked).ToList();
+                foreach (var t in activeTokens) t.IsRevoked = true;
+                user.RefreshToken = null;
+                user.RefreshTokenExpiryTime = null;
+                _context.SaveChanges();
+                return Unauthorized(new { error = "Refresh token revoked or expired" });
+            }
+            tokenValid = true;
+        }
+        else if (!string.IsNullOrEmpty(user.RefreshToken) &&
+                 user.RefreshToken == request.RefreshToken &&
+                 user.RefreshTokenExpiryTime.HasValue &&
+                 user.RefreshTokenExpiryTime.Value >= DateTime.UtcNow)
+        {
+            tokenValid = true;
+        }
+
+        if (!tokenValid)
+            return Unauthorized(new { error = "Invalid or expired refresh token" });
+
+        var newAccessToken = _authService.GenerateNewAccessToken(user);
+        var newRefreshToken = _authService.GenerateRefreshToken();
+        var expiryUtc = DateTime.UtcNow.AddDays(30);
+
+        if (storedToken != null)
+        {
+            storedToken.IsRevoked = true;
+            storedToken.ReplacedByToken = newRefreshToken;
+            storedToken.LastModifiedOn = DateTime.UtcNow;
+        }
+
+        _context.RefreshTokens.Add(new RefreshToken
+        {
+            UserId = user.Id,
+            Token = newRefreshToken,
+            Expires = expiryUtc,
+            IsRevoked = false
+        });
+
+        user.RefreshToken = newRefreshToken;
+        user.RefreshTokenExpiryTime = expiryUtc;
+        _context.SaveChanges();
+
+        return Ok(new
+        {
+            accessToken = newAccessToken,
+            refreshToken = newRefreshToken,
+            expiresIn = 3600
+        });
+    }
+
+    [HttpPost("forgot-password")]
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public IActionResult ForgotPassword([FromBody] ForgotPasswordRequest request)
+    {
+        if (!ModelState.IsValid)
+            return BadRequest(ModelState);
+
+        var normalizedEmail = request.Email.Trim().ToLowerInvariant();
+        var user = _context.Users.FirstOrDefault(u => u.Email.ToLower() == normalizedEmail);
+
+        string? devResetToken = null;
+        if (user != null)
+        {
+            var tokenBytes = RandomNumberGenerator.GetBytes(16);
+            var rawToken = Convert.ToHexString(tokenBytes);
+            user.PasswordResetToken = HashToken(rawToken);
+            user.PasswordResetTokenExpiry = DateTime.UtcNow.AddMinutes(30);
+            user.LastModifiedOn = DateTime.UtcNow;
+            _context.SaveChanges();
+
+            if (_env.IsDevelopment())
+            {
+                devResetToken = rawToken;
+            }
+        }
+
+        return Ok(new
+        {
+            message = "If an account exists for that email, password reset instructions have been generated.",
+            devResetToken
+        });
+    }
+
+    [HttpPost("reset-password")]
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status423Locked)]
+    public IActionResult ResetPassword([FromBody] ResetPasswordRequest request)
+    {
+        if (!ModelState.IsValid)
+            return BadRequest(ModelState);
+
+        var normalizedEmail = request.Email.Trim().ToLowerInvariant();
+        var user = _context.Users.FirstOrDefault(u => u.Email.ToLower() == normalizedEmail);
+
+        if (user == null)
+            return BadRequest(new { error = "Invalid or expired reset token" });
+
+        if (user.IsLockedOut && user.LockEndTime.HasValue && user.LockEndTime.Value > DateTime.UtcNow)
+            return StatusCode(StatusCodes.Status423Locked, new { error = "Account temporarily locked due to multiple failed attempts." });
+
+        var incomingHash = HashToken(request.Token.Trim());
+        if (string.IsNullOrEmpty(user.PasswordResetToken) ||
+            !user.PasswordResetTokenExpiry.HasValue ||
+            user.PasswordResetTokenExpiry.Value < DateTime.UtcNow ||
+            !CryptographicOperations.FixedTimeEquals(
+                Encoding.UTF8.GetBytes(user.PasswordResetToken),
+                Encoding.UTF8.GetBytes(incomingHash)))
+        {
+            user.FailedLoginAttempts++;
+            if (user.FailedLoginAttempts >= MaxFailedAttempts)
+            {
+                user.IsLockedOut = true;
+                user.LockEndTime = DateTime.UtcNow.Add(LockoutDuration);
+            }
+            user.LastModifiedOn = DateTime.UtcNow;
+            _context.SaveChanges();
+            return BadRequest(new { error = "Invalid or expired reset token" });
+        }
+
+        user.PasswordHash = HashPassword(request.NewPassword);
+        user.PasswordResetToken = null;
+        user.PasswordResetTokenExpiry = null;
+        user.RefreshToken = null;
+        user.RefreshTokenExpiryTime = null;
+        user.FailedLoginAttempts = 0;
+        user.IsLockedOut = false;
+        user.LockEndTime = null;
+        user.LastModifiedOn = DateTime.UtcNow;
+
+        var tokens = _context.RefreshTokens.Where(r => r.UserId == user.Id && !r.IsRevoked).ToList();
+        foreach (var t in tokens) t.IsRevoked = true;
+
+        _context.SaveChanges();
+
+        return Ok(new { message = "Password has been reset successfully" });
+    }
+
+    [HttpPost("logout")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public IActionResult Logout([FromBody] TokenRequest? request)
+    {
+        var authUserIdRaw = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        if (!int.TryParse(authUserIdRaw, out var authUserId) || authUserId <= 0)
+        {
+            if (!string.IsNullOrWhiteSpace(request?.AccessToken))
+            {
+                var principal = _authService.GetPrincipalFromExpiredToken(request.AccessToken);
+                var raw = principal?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+                int.TryParse(raw, out authUserId);
+            }
+        }
+
+        if (authUserId <= 0)
+            return Unauthorized(new { error = "Authentication is required to log out." });
+
+        var tokenVal = request?.RefreshToken;
+        if (!string.IsNullOrWhiteSpace(tokenVal))
+        {
+            var tokenRow = _context.RefreshTokens.FirstOrDefault(r => r.Token == tokenVal);
+            if (tokenRow != null)
+            {
+                if (tokenRow.UserId != authUserId)
+                    return Forbid();
+
+                tokenRow.IsRevoked = true;
+                tokenRow.LastModifiedOn = DateTime.UtcNow;
+            }
+        }
+
+        var authUser = _context.Users.FirstOrDefault(u => u.Id == authUserId);
+        if (authUser != null)
+        {
+            authUser.RefreshToken = null;
+            authUser.RefreshTokenExpiryTime = null;
+            authUser.LastModifiedOn = DateTime.UtcNow;
+        }
+
+        var active = _context.RefreshTokens.Where(r => r.UserId == authUserId && !r.IsRevoked).ToList();
+        foreach (var r in active)
+        {
+            r.IsRevoked = true;
+            r.LastModifiedOn = DateTime.UtcNow;
+        }
+
+        _context.SaveChanges();
+        return NoContent();
+    }
+
+    [HttpDelete("account")]
+    [Authorize]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> DeleteAccount()
+    {
+        var authUserIdRaw = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        if (!int.TryParse(authUserIdRaw, out var userId) || userId <= 0)
+            return Unauthorized(new { error = "Authentication is required." });
+
+        var userExists = await _context.Users.AsNoTracking().AnyAsync(u => u.Id == userId);
+        if (!userExists)
+            return Unauthorized(new { error = "Account not found." });
+
+        await using var tx = await _context.Database.BeginTransactionAsync();
+
+        var convoIds = await _context.AIConversations
+            .IgnoreQueryFilters()
+            .Where(c => c.UserId == userId)
+            .Select(c => c.Id)
+            .ToListAsync();
+        if (convoIds.Count > 0)
+        {
+            await _context.AIChatMessages
+                .IgnoreQueryFilters()
+                .Where(m => convoIds.Contains(m.AIConversationId))
+                .ExecuteDeleteAsync();
+        }
+        await _context.AIConversations
+            .IgnoreQueryFilters()
+            .Where(c => c.UserId == userId)
+            .ExecuteDeleteAsync();
+
+        var sessionIds = await _context.WorkoutSessions
+            .Where(s => s.UserId == userId)
+            .Select(s => s.Id)
+            .ToListAsync();
+        if (sessionIds.Count > 0)
+        {
+            await _context.WorkoutSets
+                .Where(s => sessionIds.Contains(s.WorkoutSessionId))
+                .ExecuteDeleteAsync();
+        }
+        await _context.PersonalRecords.Where(p => p.UserId == userId).ExecuteDeleteAsync();
+        await _context.WorkoutSessions.Where(s => s.UserId == userId).ExecuteDeleteAsync();
+
+        var planIds = await _context.WorkoutPlans
+            .Where(p => p.UserId == userId)
+            .Select(p => p.Id)
+            .ToListAsync();
+        if (planIds.Count > 0)
+        {
+            var dayIds = await _context.WorkoutDays
+                .Where(d => planIds.Contains(d.WorkoutPlanId))
+                .Select(d => d.Id)
+                .ToListAsync();
+            if (dayIds.Count > 0)
+            {
+                await _context.WorkoutExercises
+                    .Where(e => dayIds.Contains(e.WorkoutDayId))
+                    .ExecuteDeleteAsync();
+                await _context.WorkoutDays
+                    .Where(d => planIds.Contains(d.WorkoutPlanId))
+                    .ExecuteDeleteAsync();
+            }
+            await _context.WorkoutPlans
+                .Where(p => p.UserId == userId)
+                .ExecuteDeleteAsync();
+        }
+
+        await _context.FoodLogs.Where(f => f.UserId == userId).ExecuteDeleteAsync();
+        await _context.CustomFoods.Where(c => c.UserId == userId).ExecuteDeleteAsync();
+        await _context.Meals.Where(m => m.UserId == userId).ExecuteDeleteAsync();
+        await _context.WaterLogs.Where(w => w.UserId == userId).ExecuteDeleteAsync();
+        await _context.DailyActivities.Where(a => a.UserId == userId).ExecuteDeleteAsync();
+        await _context.Measurements.Where(m => m.UserId == userId).ExecuteDeleteAsync();
+        await _context.ProgressPhotos.Where(p => p.UserId == userId).ExecuteDeleteAsync();
+        await _context.SleepLogs.Where(s => s.UserId == userId).ExecuteDeleteAsync();
+        await _context.Notifications.Where(n => n.UserId == userId).ExecuteDeleteAsync();
+        await _context.UserPreferences.Where(p => p.UserId == userId).ExecuteDeleteAsync();
+        await _context.ConnectedHealthSources.Where(c => c.UserId == userId).ExecuteDeleteAsync();
+        await _context.RefreshTokens.Where(r => r.UserId == userId).ExecuteDeleteAsync();
+        await _context.UserProfiles.Where(p => p.UserId == userId).ExecuteDeleteAsync();
+        await _context.Users.Where(u => u.Id == userId).ExecuteDeleteAsync();
+
+        await tx.CommitAsync();
+        return NoContent();
+    }
+
+    private static string HashToken(string rawToken)
+    {
+        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(rawToken.Trim()));
+        return Convert.ToHexString(bytes);
+    }
+
+    private static string HashPassword(string password)
+    {
+        var salt = RandomNumberGenerator.GetBytes(16);
+        var hash = Rfc2898DeriveBytes.Pbkdf2(password, salt, 100_000, HashAlgorithmName.SHA256, 32);
+
+        var combined = new byte[48];
+        Buffer.BlockCopy(salt, 0, combined, 0, 16);
+        Buffer.BlockCopy(hash, 0, combined, 16, 32);
+        return "v2:" + Convert.ToBase64String(combined);
+    }
+
+    private static bool VerifyPassword(string password, string storedHash, out bool needsRehash)
+    {
+        needsRehash = false;
+        if (string.IsNullOrWhiteSpace(storedHash))
+            return false;
+
+        try
+        {
+            if (storedHash.StartsWith("v2:", StringComparison.Ordinal))
+            {
+                var combined = Convert.FromBase64String(storedHash[3..]);
+                if (combined.Length != 48) return false;
+
+                var salt = new byte[16];
+                var hash = new byte[32];
+                Buffer.BlockCopy(combined, 0, salt, 0, 16);
+                Buffer.BlockCopy(combined, 16, hash, 0, 32);
+
+                var testHash = Rfc2898DeriveBytes.Pbkdf2(password, salt, 100_000, HashAlgorithmName.SHA256, 32);
+                return CryptographicOperations.FixedTimeEquals(hash, testHash);
+            }
+
+            var legacyCombined = Convert.FromBase64String(storedHash);
+            if (legacyCombined.Length != 48) return false;
+
+            var legacySalt = new byte[16];
+            var legacyHash = new byte[32];
+            Buffer.BlockCopy(legacyCombined, 0, legacySalt, 0, 16);
+            Buffer.BlockCopy(legacyCombined, 16, legacyHash, 0, 32);
+
+            var legacyTest = Rfc2898DeriveBytes.Pbkdf2(password, legacySalt, 10_000, HashAlgorithmName.SHA1, 32);
+            var validLegacy = CryptographicOperations.FixedTimeEquals(legacyHash, legacyTest);
+            if (validLegacy) needsRehash = true;
+            return validLegacy;
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+    }
+}

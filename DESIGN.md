@@ -1,0 +1,23 @@
+# FitForge 2.0 Design System — Tactile Bento Minimalism
+- **Visual Direction:** Tactile Bento Minimalism (Flagship Health & Performance UI inspired by Apple Health, Linear, and Hevy). Light mode default; optional high-contrast Obsidian Dark mode (`#0B0D12` canvas / `#141720` cards).
+- **Color Palette (Strict — No Green Primary Color):**
+  - Canvas Background: `#F2F4F8`
+  - Card Surface: `#FFFFFF` (Elevated Modal/Sheet: `#FFFFFF` with `1px solid #E4E7EC`)
+  - Subtle Well / Input Fill: `#F8F9FB`
+  - Primary Text: `#11131A`
+  - Secondary Text: `#667085`
+  - Muted Caption: `#98A2B3`
+  - Primary Brand Accent (Active Sets, Primary CTAs, PR Highlights): `#6658E8` (Electric Indigo)
+  - Secondary Accent (Calories, Streaks, Warm Highlights): `#E8A65C` (Warm Amber)
+  - Hydration / Recovery Info: `#3986C9` (Cobalt Blue)
+  - Destructive / Missed Target: `#E45B68` (Coral Red)
+  - Hairline Border: `#E4E7EC`
+- **Typography & Alignment:**
+  - Clean geometric sans-serif (`Plus Jakarta Sans` or `Inter`) for headers/labels.
+  - Mandatory `tabular-nums` (`fontVariant: ['tabular-nums']`) on all rest timers, weights (`kg`), reps, steps, and macro counters so digits never jitter.
+- **Layout & Bento Grid Rules:**
+  - Modular Bento cards (`borderRadius: 20`, `borderWidth: 1`, `borderColor: '#E4E7EC'`, `padding: 16`) with tight `12px` grid gaps.
+  - Bottom 5-tab floating/docked navigation (`Home`, `Workouts`, `AI Coach`, `Nutrition`, `Profile`) with a quick-action `+` workout/meal trigger.
+- **One-Thumb Workout Ergonomics:**
+  - Minimum `44x44px` touch targets on all set checkboxes, `+/-` weight steppers, and rest timer controls.
+  - Optimistic `<16ms` local SQLite writes—never show loading spinners between sets.
