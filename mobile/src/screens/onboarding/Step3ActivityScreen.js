@@ -1,6 +1,6 @@
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import OnboardingHeader from './OnboardingHeader';
 import { GradientPillButton, NeuCard } from '../../components/TactileUI';
@@ -9,12 +9,19 @@ import { ACTIVITY_LEVELS } from '../../utils/nutritionCalc';
 import { COLORS, RADII, TABULAR_NUMS } from '../../theme/tokens';
 
 export default function Step3ActivityScreen({ navigation }) {
+  const insets = useSafeAreaInsets();
   const activityLevel = useFitForgeStore((s) => s.draft.activityLevel);
   const updateDraft = useFitForgeStore((s) => s.updateDraft);
 
   return (
-    <SafeAreaView style={styles.container}>
-      <ScrollView contentContainerStyle={styles.scrollContent}>
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(insets.bottom + 32, 40) },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
         <OnboardingHeader
           step={3}
           title="Weekly Activeness"

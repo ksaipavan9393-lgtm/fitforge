@@ -9,7 +9,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -47,6 +47,7 @@ export default function SplitPlannerScreen({
   embedded = false,
   onStartDayWorkout,
 }) {
+  const insets = useSafeAreaInsets();
   const queryClient = useQueryClient();
   const [selectedSplitId, setSelectedSplitId] = useState(null);
   const [selectedDay, setSelectedDay] = useState('Mon');
@@ -280,7 +281,13 @@ export default function SplitPlannerScreen({
 
   return (
     <Wrapper {...wrapperProps}>
-      <ScrollView contentContainerStyle={styles.scrollContent}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(insets.bottom + 128, 140) },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
         {!embedded ? (
           <View style={styles.topRow}>
             <NeuCircleButton
@@ -340,13 +347,13 @@ export default function SplitPlannerScreen({
             {activeSplit && !activeSplit.isPreset && activeSplit.id > 0 ? (
               <>
                 <NeuCircleButton
-                  size={44}
+                  size={48}
                   onPress={() => openBuilderForEdit(activeSplit)}
                   accessibilityLabel="Edit custom split"
                   icon={<Ionicons name="create-outline" size={18} color={COLORS.textPrimary} />}
                 />
                 <NeuCircleButton
-                  size={44}
+                  size={48}
                   onPress={() => handleDeleteSplit(activeSplit.id)}
                   accessibilityLabel="Delete custom split"
                   icon={<Ionicons name="trash-outline" size={18} color={COLORS.danger} />}
@@ -598,7 +605,7 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     padding: 16,
-    paddingBottom: 124,
+    paddingBottom: 140,
     gap: 14,
   },
   splitBtnRow: {
@@ -625,18 +632,19 @@ const styles = StyleSheet.create({
   pillBase: {
     borderRadius: RADII.pill,
     overflow: 'hidden',
-    minHeight: 42,
+    minWidth: 48,
+    minHeight: 48,
     justifyContent: 'center',
   },
   pillInactive: {
     backgroundColor: COLORS.surface,
     paddingHorizontal: 14,
-    paddingVertical: 8,
+    paddingVertical: 10,
   },
   pillGrad: {
     paddingHorizontal: 14,
-    paddingVertical: 8,
-    minHeight: 42,
+    paddingVertical: 10,
+    minHeight: 48,
     justifyContent: 'center',
   },
   pillText: {
@@ -701,6 +709,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
   },
   navyEyebrow: {
     fontSize: 12,
@@ -780,8 +789,12 @@ const styles = StyleSheet.create({
   builderDayBtn: {
     backgroundColor: COLORS.navySecondary,
     borderRadius: RADII.pill,
+    minWidth: 48,
+    minHeight: 48,
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingVertical: 10,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   builderDayBtnActive: {
     backgroundColor: COLORS.coral,
@@ -794,8 +807,10 @@ const styles = StyleSheet.create({
   restToggleBtn: {
     backgroundColor: COLORS.navySecondary,
     borderRadius: RADII.md,
-    padding: 10,
+    minHeight: 48,
+    padding: 12,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   restToggleText: {
     color: COLORS.amber,
@@ -821,8 +836,12 @@ const styles = StyleSheet.create({
   miniBtn: {
     backgroundColor: COLORS.navy,
     borderRadius: 8,
+    minWidth: 48,
+    minHeight: 48,
     paddingHorizontal: 8,
-    paddingVertical: 5,
+    paddingVertical: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   miniBtnText: {
     color: COLORS.amber,
@@ -838,8 +857,11 @@ const styles = StyleSheet.create({
   catalogChip: {
     backgroundColor: COLORS.navySecondary,
     borderRadius: RADII.pill,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    minWidth: 48,
+    minHeight: 48,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    justifyContent: 'center',
     borderWidth: 1,
     borderColor: COLORS.navyDashed,
   },

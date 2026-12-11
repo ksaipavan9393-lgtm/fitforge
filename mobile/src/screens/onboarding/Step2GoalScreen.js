@@ -1,6 +1,6 @@
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import OnboardingHeader from './OnboardingHeader';
@@ -16,12 +16,19 @@ const GOAL_ICONS = {
 };
 
 export default function Step2GoalScreen({ navigation }) {
+  const insets = useSafeAreaInsets();
   const goal = useFitForgeStore((s) => s.draft.goal);
   const updateDraft = useFitForgeStore((s) => s.updateDraft);
 
   return (
-    <SafeAreaView style={styles.container}>
-      <ScrollView contentContainerStyle={styles.scrollContent}>
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(insets.bottom + 32, 40) },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
         <OnboardingHeader
           step={2}
           title="Primary Fitness Goal"

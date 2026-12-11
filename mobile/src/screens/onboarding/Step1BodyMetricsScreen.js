@@ -8,7 +8,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import OnboardingHeader from './OnboardingHeader';
 import {
@@ -72,6 +72,7 @@ function MetricStepperRow({ label, unit, value, min, max, step = 1, onChange }) 
 }
 
 export default function Step1BodyMetricsScreen({ navigation }) {
+  const insets = useSafeAreaInsets();
   const draft = useFitForgeStore((s) => s.draft);
   const updateDraft = useFitForgeStore((s) => s.updateDraft);
 
@@ -81,14 +82,18 @@ export default function Step1BodyMetricsScreen({ navigation }) {
   const canGoBack = navigation.canGoBack();
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={{ flex: 1 }}
       >
         <ScrollView
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingBottom: Math.max(insets.bottom + 32, 40) },
+          ]}
           keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
         >
           <OnboardingHeader
             step={1}
@@ -210,7 +215,8 @@ const styles = StyleSheet.create({
   },
   genderButton: {
     flex: 1,
-    minHeight: 46,
+    minWidth: 48,
+    minHeight: 48,
     borderRadius: RADII.pill,
     overflow: 'hidden',
     justifyContent: 'center',
@@ -221,7 +227,7 @@ const styles = StyleSheet.create({
   },
   genderGradient: {
     width: '100%',
-    minHeight: 46,
+    minHeight: 48,
     justifyContent: 'center',
     alignItems: 'center',
   },

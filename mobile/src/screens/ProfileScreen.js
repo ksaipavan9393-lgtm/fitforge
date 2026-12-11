@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
@@ -21,6 +21,7 @@ import LegalModal from './LegalModal';
 import { COLORS, FLOATING_BORDER, GRID_GAP, RADII, SCREEN_PAD, SECTION_GAP, TABULAR_NUMS } from '../theme/tokens';
 
 export default function ProfileScreen({ navigation }) {
+  const insets = useSafeAreaInsets();
   const queryClient = useQueryClient();
   const [compactMetrics, setCompactMetrics] = useState(false);
   const [legalOpen, setLegalOpen] = useState(false);
@@ -134,8 +135,14 @@ export default function ProfileScreen({ navigation }) {
   const isSignedIn = Boolean(user?.email && user.email !== 'Not signed in');
 
   return (
-    <SafeAreaView style={styles.container}>
-      <ScrollView contentContainerStyle={styles.scrollContent}>
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(insets.bottom + 32, 48) },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
         <View style={styles.topHeader}>
           {navigation.canGoBack() ? (
             <NeuCircleButton
@@ -494,7 +501,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     gap: 12,
-    minHeight: 44,
+    minHeight: 48,
   },
   toggleLabel: {
     flex: 1,
@@ -616,7 +623,7 @@ const styles = StyleSheet.create({
   modalCancelBtn: {
     flex: 1,
     minWidth: 110,
-    minHeight: 46,
+    minHeight: 48,
     paddingVertical: 10,
     paddingHorizontal: 14,
     borderRadius: RADII.pill,
@@ -632,7 +639,7 @@ const styles = StyleSheet.create({
   modalConfirmDeleteBtn: {
     flex: 1,
     minWidth: 130,
-    minHeight: 46,
+    minHeight: 48,
     paddingVertical: 10,
     paddingHorizontal: 14,
     borderRadius: RADII.pill,

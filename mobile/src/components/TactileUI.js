@@ -265,6 +265,7 @@ export function GradientPillButton({
   onPress,
   disabled = false,
   loading = false,
+  loadingLabel = '',
   style,
   textStyle,
   accessibilityLabel,
@@ -289,7 +290,14 @@ export function GradientPillButton({
           style={styles.pillGradient}
         >
           {loading ? (
-            <ActivityIndicator color={COLORS.textOnNavy} />
+            <View style={styles.pillLoadingRow}>
+              <ActivityIndicator color={COLORS.textOnNavy} />
+              {loadingLabel ? (
+                <Text style={[styles.pillText, textStyle]} numberOfLines={1}>
+                  {loadingLabel}
+                </Text>
+              ) : null}
+            </View>
           ) : (
             <Text style={[styles.pillText, textStyle]} numberOfLines={2}>
               {title}
@@ -306,7 +314,7 @@ export function NeuCircleButton({
   icon,
   onPress,
   variant = 'light',
-  size = 44,
+  size = 48,
   disabled = false,
   accessibilityLabel,
   style,
@@ -314,6 +322,9 @@ export function NeuCircleButton({
   const isNavy = variant === 'navy';
   const isGradient = variant === 'gradient';
   const { scale, onPressIn, onPressOut } = useSpringPress(0.95);
+  const effectiveSize = Math.max(48, size);
+  const padHit = size < 48 ? Math.ceil((48 - size) / 2) : 0;
+  const hitSlop = padHit > 0 ? { top: padHit, bottom: padHit, left: padHit, right: padHit } : undefined;
 
   if (isGradient) {
     return (
@@ -323,13 +334,14 @@ export function NeuCircleButton({
           onPressIn={onPressIn}
           onPressOut={onPressOut}
           disabled={disabled}
+          hitSlop={hitSlop}
           accessibilityRole="button"
           accessibilityLabel={accessibilityLabel || label}
           style={[
             {
-              width: size,
-              height: size,
-              borderRadius: size / 2,
+              width: effectiveSize,
+              height: effectiveSize,
+              borderRadius: effectiveSize / 2,
               overflow: 'hidden',
             },
             CTA_GLOW,
@@ -340,7 +352,7 @@ export function NeuCircleButton({
             colors={COLORS.gradient}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
-            style={[styles.circleInner, { borderRadius: size / 2 }]}
+            style={[styles.circleInner, { borderRadius: effectiveSize / 2 }]}
           >
             {icon || (
               <Text style={[styles.circleLabel, { color: COLORS.textOnNavy }]}>
@@ -360,15 +372,16 @@ export function NeuCircleButton({
         onPressIn={onPressIn}
         onPressOut={onPressOut}
         disabled={disabled}
+        hitSlop={hitSlop}
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel || label}
         style={[
           styles.circleBase,
           isNavy ? HERO_RIM_STYLE : FLOATING_BORDER,
           {
-            width: size,
-            height: size,
-            borderRadius: size / 2,
+            width: effectiveSize,
+            height: effectiveSize,
+            borderRadius: effectiveSize / 2,
             backgroundColor: isNavy ? COLORS.navySecondary : COLORS.surface,
           },
           isNavy ? HERO_SHADOW : NEU_SHADOW_SM,
@@ -565,6 +578,8 @@ export function GradientRing({
         <Text
           numberOfLines={1}
           adjustsFontSizeToFit
+          minimumFontScale={0.65}
+          maxFontSizeMultiplier={1.35}
           style={[
             styles.ringValue,
             {
@@ -578,6 +593,9 @@ export function GradientRing({
         {label ? (
           <Text
             numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.65}
+            maxFontSizeMultiplier={1.3}
             style={[
               styles.ringLabel,
               { color: darkText ? COLORS.textMuted : COLORS.textMutedOnNavy },
@@ -587,7 +605,13 @@ export function GradientRing({
           </Text>
         ) : null}
         {sublabel ? (
-          <Text numberOfLines={1} style={styles.ringSublabel}>
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.65}
+            maxFontSizeMultiplier={1.3}
+            style={styles.ringSublabel}
+          >
             {sublabel}
           </Text>
         ) : null}
@@ -614,15 +638,22 @@ const styles = StyleSheet.create({
   pillWrapper: {
     borderRadius: RADII.pill,
     overflow: 'hidden',
-    minHeight: 46,
+    minWidth: 48,
+    minHeight: 48,
   },
   pillGradient: {
-    minHeight: 46,
+    minHeight: 48,
     paddingHorizontal: 20,
     paddingVertical: 10,
     borderRadius: RADII.pill,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  pillLoadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
   },
   pillText: {
     color: COLORS.textOnNavy,

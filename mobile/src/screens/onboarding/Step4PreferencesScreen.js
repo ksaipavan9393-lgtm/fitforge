@@ -8,7 +8,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useQueryClient } from '@tanstack/react-query';
 import OnboardingHeader from './OnboardingHeader';
@@ -26,6 +26,7 @@ import {
 import { COLORS, NEU_SHADOW_SM, RADII, TABULAR_NUMS } from '../../theme/tokens';
 
 export default function Step4PreferencesScreen({ navigation }) {
+  const insets = useSafeAreaInsets();
   const queryClient = useQueryClient();
   const draft = useFitForgeStore((s) => s.draft);
   const updateDraft = useFitForgeStore((s) => s.updateDraft);
@@ -84,14 +85,18 @@ export default function Step4PreferencesScreen({ navigation }) {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={{ flex: 1 }}
       >
         <ScrollView
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingBottom: Math.max(insets.bottom + 32, 40) },
+          ]}
           keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
         >
           <OnboardingHeader
             step={4}
@@ -223,7 +228,8 @@ const styles = StyleSheet.create({
   chipBase: {
     borderRadius: RADII.pill,
     overflow: 'hidden',
-    minHeight: 40,
+    minWidth: 48,
+    minHeight: 48,
     justifyContent: 'center',
   },
   chipInactive: {
@@ -232,7 +238,7 @@ const styles = StyleSheet.create({
   },
   chipGradient: {
     paddingHorizontal: 14,
-    minHeight: 40,
+    minHeight: 48,
     justifyContent: 'center',
     alignItems: 'center',
   },

@@ -1,6 +1,7 @@
 import React from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 
@@ -20,8 +21,15 @@ const TAB_ICONS = {
 };
 
 function FloatingTabBar({ state, descriptors, navigation }) {
+  const insets = useSafeAreaInsets();
   return (
-    <View pointerEvents="box-none" style={styles.dockWrapper}>
+    <View
+      pointerEvents="box-none"
+      style={[
+        styles.dockWrapper,
+        { bottom: Math.max(insets.bottom + 8, Platform.OS === 'ios' ? 20 : 14) },
+      ]}
+    >
       <View style={[styles.dockBar, FLOATING_BORDER, FLOATING_SHADOW]}>
         {state.routes.map((route, index) => {
           const isFocused = state.index === index;
@@ -75,6 +83,7 @@ function FloatingTabBar({ state, descriptors, navigation }) {
                 numberOfLines={1}
                 adjustsFontSizeToFit
                 minimumFontScale={0.8}
+                maxFontSizeMultiplier={1.4}
               >
                 {label}
               </Text>
@@ -120,7 +129,8 @@ const styles = StyleSheet.create({
   },
   tabButton: {
     flex: 1,
-    minWidth: 0,
+    minWidth: 48,
+    minHeight: 48,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 3,

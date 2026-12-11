@@ -144,10 +144,13 @@ const styles = StyleSheet.create({
   },
   segmentBtn: {
     flex: 1,
+    minWidth: 48,
+    minHeight: 48,
     borderRadius: RADII.pill,
     overflow: 'hidden',
   },
   segmentActive: {
+    minHeight: 48,
     paddingVertical: 10,
     paddingHorizontal: 8,
     borderRadius: RADII.pill,
@@ -155,6 +158,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   segmentInactive: {
+    minHeight: 48,
     paddingVertical: 10,
     paddingHorizontal: 8,
     borderRadius: RADII.pill,

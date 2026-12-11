@@ -8,7 +8,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { apiFetch, ensureGuestSession } from '../config/api';
@@ -50,6 +50,7 @@ function buildOfflineCoachReply(text, plan) {
 }
 
 export default function AICoachScreen() {
+  const insets = useSafeAreaInsets();
   const listRef = useRef(null);
   const [messages, setMessages] = useState([]);
   const [conversationId, setConversationId] = useState(null);
@@ -132,8 +133,11 @@ export default function AICoachScreen() {
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={styles.inner}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={[
+          styles.inner,
+          { paddingBottom: Math.max(insets.bottom + 100, 112) },
+        ]}
       >
         <FadeSlideSection style={styles.header}>
           <View style={styles.headerTextWrap}>
@@ -266,8 +270,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    marginBottom: 10,
-    paddingVertical: 4,
+    marginBottom: 6,
+    minHeight: 48,
+    paddingVertical: 6,
   },
   disclaimerText: {
     flex: 1,
@@ -344,11 +349,13 @@ const styles = StyleSheet.create({
   chipWrap: {
     borderRadius: RADII.pill,
     overflow: 'hidden',
+    minWidth: 48,
+    minHeight: 48,
   },
   chipGradient: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    minHeight: 36,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    minHeight: 48,
     justifyContent: 'center',
   },
   chipText: {

@@ -9,7 +9,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -51,6 +51,7 @@ const EMPTY_WEEKLY_POINTS = ['W1', 'W2', 'W3', 'W4', 'W5', 'W6'].map((w) => ({
 }));
 
 export default function ProgressScreen({ navigation, embedded = false }) {
+  const insets = useSafeAreaInsets();
   const queryClient = useQueryClient();
   const [volumeMetric, setVolumeMetric] = useState('tonnage');
   const [lineMetric, setLineMetric] = useState('topWeight');
@@ -267,7 +268,13 @@ export default function ProgressScreen({ navigation, embedded = false }) {
 
   return (
     <Wrapper style={styles.container}>
-      <ScrollView contentContainerStyle={styles.scrollContent}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(insets.bottom + 128, 140) },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
         {!embedded ? (
           <View style={styles.topRow}>
             <NeuCircleButton
@@ -699,7 +706,7 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     padding: SCREEN_PAD,
-    paddingBottom: 124,
+    paddingBottom: 140,
     gap: 14,
   },
   embeddedActions: {
@@ -710,7 +717,7 @@ const styles = StyleSheet.create({
   embeddedChip: {
     flex: 1,
     minWidth: 140,
-    minHeight: 42,
+    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -834,7 +841,8 @@ const styles = StyleSheet.create({
     color: COLORS.textPrimary,
   },
   logInlineBtn: {
-    minHeight: 36,
+    minWidth: 48,
+    minHeight: 48,
     paddingHorizontal: 12,
     justifyContent: 'center',
   },
@@ -850,18 +858,19 @@ const styles = StyleSheet.create({
   liftPill: {
     borderRadius: RADII.pill,
     overflow: 'hidden',
-    minHeight: 42,
+    minWidth: 48,
+    minHeight: 48,
     justifyContent: 'center',
   },
   liftPillInactive: {
     backgroundColor: COLORS.surface,
     paddingHorizontal: 14,
-    paddingVertical: 8,
+    paddingVertical: 10,
   },
   liftPillGradient: {
     paddingHorizontal: 14,
-    paddingVertical: 8,
-    minHeight: 42,
+    paddingVertical: 10,
+    minHeight: 48,
     justifyContent: 'center',
   },
   liftPillText: {
@@ -1002,8 +1011,11 @@ const styles = StyleSheet.create({
   modalExChip: {
     backgroundColor: COLORS.navySecondary,
     borderRadius: RADII.pill,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    minWidth: 48,
+    minHeight: 48,
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     borderWidth: 1,
     borderColor: COLORS.navyDashed,
   },

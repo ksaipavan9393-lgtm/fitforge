@@ -177,20 +177,37 @@ async function attemptSilentRefresh() {
 async function performFetch(normalizedPath, options, tokenOverride) {
   const token = tokenOverride !== undefined ? tokenOverride : await getStoredToken('accessToken');
   const baseUrl = resolveBaseApiUrl();
+  const {
+    timeoutMs = 12000,
+    _retried,
+    ...fetchOptions
+  } = options || {};
 
   const headers = {
     'Content-Type': 'application/json',
-    ...(options.headers || {}),
+    ...(fetchOptions.headers || {}),
   };
 
   if (token && !headers.Authorization) {
     headers.Authorization = `Bearer ${token}`;
   }
 
-  return fetch(`${baseUrl}${normalizedPath}`, {
-    ...options,
-    headers,
-  });
+  let controller = null;
+  let timer = null;
+  if (!fetchOptions.signal && typeof AbortController !== 'undefined' && timeoutMs > 0) {
+    controller = new AbortController();
+    timer = setTimeout(() => controller.abort(), timeoutMs);
+  }
+
+  try {
+    return await fetch(`${baseUrl}${normalizedPath}`, {
+      ...fetchOptions,
+      headers,
+      signal: fetchOptions.signal || (controller ? controller.signal : undefined),
+    });
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 export async function apiFetch(path, options = {}) {

@@ -10,12 +10,12 @@ import {
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
-import { apiFetch, flushOfflineWorkoutQueue } from '../config/api';
+import { apiFetch, ensureGuestSession, flushOfflineWorkoutQueue } from '../config/api';
 import { enqueueWorkoutSet, getQueuedWorkoutSets } from '../utils/storage';
 import {
   FadeSlideSection,
@@ -89,15 +89,17 @@ export default function WorkoutsScreen({
   embedded = false,
   onSwitchTrainTab,
 }) {
+  const insets = useSafeAreaInsets();
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   const [muscleFilter, setMuscleFilter] = useState('all');
   const [dayQueue, setDayQueue] = useState([]);
   const [dayTitle, setDayTitle] = useState('');
+  const [showAllLibrary, setShowAllLibrary] = useState(false);
   const [activeExercise, setActiveExercise] = useState(null);
   const [activeSessionId, setActiveSessionId] = useState(null);
   const [startingSession, setStartingSession] = useState(false);
-  const [loggingSet, setLoggingSet] = useState(false);
+  const [isLoggingSet, setIsLoggingSet] = useState(false);
   const [completingSession, setCompletingSession] = useState(false);
   const [completionSummary, setCompletionSummary] = useState(null);
   const [syncNote, setSyncNote] = useState('');
@@ -108,6 +110,8 @@ export default function WorkoutsScreen({
   const [timerRunning, setTimerRunning] = useState(false);
   const [queuedCount, setQueuedCount] = useState(0);
   const restEndTimeRef = useRef(0);
+  const logInFlightRef = useRef(false);
+  const sessionInitPromiseRef = useRef(null);
 
   const syncOfflineQueue = async () => {
     try {
@@ -172,6 +176,9 @@ export default function WorkoutsScreen({
     if (Array.isArray(incomingQueue) && incomingQueue.length > 0) {
       setDayQueue(incomingQueue);
       setDayTitle(incomingTitle || 'Planned Split Day');
+      setShowAllLibrary(false);
+      setSearch('');
+      setMuscleFilter('all');
       setActiveExercise(null);
     }
   }, [route?.params?.dayQueue, route?.params?.dayTitle, route?.params?.stamp]);
@@ -232,6 +239,28 @@ export default function WorkoutsScreen({
     });
   }, [exercises, search, muscleFilter]);
 
+  const isSplitViewActive =
+    !showAllLibrary &&
+    dayQueue.length > 0 &&
+    muscleFilter === 'all' &&
+    !search.trim();
+
+  const displayedExercises = useMemo(() => {
+    if (!isSplitViewActive) return filteredExercises;
+    const catalogById = new Map(exercises.map((e) => [e.id, e]));
+    return dayQueue.map((qItem) => {
+      const full = catalogById.get(qItem.id);
+      return {
+        ...(full || {}),
+        ...qItem,
+        category: qItem.category || full?.category || 'strength',
+        difficulty: qItem.difficulty || full?.difficulty || 'intermediate',
+        equipment: qItem.equipment || full?.equipment || 'barbell',
+        _queueItem: qItem,
+      };
+    });
+  }, [isSplitViewActive, filteredExercises, exercises, dayQueue]);
+
   const startRestCountdown = (seconds) => {
     const safeSec = Math.max(0, Math.min(180, Math.round(seconds)));
     restEndTimeRef.current = Date.now() + safeSec * 1000;
@@ -261,40 +290,83 @@ export default function WorkoutsScreen({
   const handleStartSession = async (exercise, queueItem = null) => {
     triggerImpact(Haptics.ImpactFeedbackStyle.Medium);
     const hint = getOverloadHint(exercise.id, queueItem);
-    if (hint?.suggestedWeight) setWeightKg(hint.suggestedWeight);
-    if (hint?.suggestedReps) setReps(hint.suggestedReps);
+    const initialWeight =
+      Number.isFinite(Number(hint?.suggestedWeight)) && Number(hint?.suggestedWeight) >= 0
+        ? Number(hint.suggestedWeight)
+        : 40;
+    const initialReps =
+      Number.isFinite(Number(hint?.suggestedReps)) && Number(hint?.suggestedReps) >= 1
+        ? Math.round(Number(hint.suggestedReps))
+        : 10;
 
+    setWeightKg(initialWeight);
+    setReps(initialReps);
     setActiveExercise(exercise);
+    setActiveSessionId(null);
     setSets([]);
     setSyncNote('');
     setRestSeconds(60);
     setTimerRunning(false);
     setStartingSession(true);
-    try {
-      const session = await apiFetch('/workouts/sessions', {
-        method: 'POST',
-        body: JSON.stringify({ name: dayTitle || exercise.name, planId: 0 }),
-      });
-      setActiveSessionId(session?.id || null);
-    } catch {
-      setActiveSessionId(null);
-      setSyncNote('Local mode: sign in to persist sets to your account.');
-    } finally {
-      setStartingSession(false);
-    }
+
+    const initPromise = (async () => {
+      try {
+        await ensureGuestSession();
+        const session = await apiFetch('/workouts/sessions', {
+          method: 'POST',
+          timeoutMs: 6000,
+          body: JSON.stringify({ name: dayTitle || exercise.name, planId: 0 }),
+        });
+        const sid = session?.id || null;
+        setActiveSessionId(sid);
+        return sid;
+      } catch {
+        setActiveSessionId(null);
+        return null;
+      } finally {
+        setStartingSession(false);
+        if (sessionInitPromiseRef.current === initPromise) {
+          sessionInitPromiseRef.current = null;
+        }
+      }
+    })();
+
+    sessionInitPromiseRef.current = initPromise;
+    await initPromise;
   };
 
   const handleLogSet = async () => {
-    if (!activeExercise || loggingSet) return;
-    setLoggingSet(true);
+    if (!activeExercise || logInFlightRef.current || isLoggingSet) return;
+    logInFlightRef.current = true;
+    setIsLoggingSet(true);
+    setSyncNote('Saving set...');
+
+    const safeWeight =
+      Number.isFinite(Number(weightKg)) && Number(weightKg) >= 0
+        ? Number(weightKg)
+        : 0;
+    const safeReps =
+      Number.isFinite(Number(reps)) && Number(reps) >= 1
+        ? Math.round(Number(reps))
+        : 1;
+
     let persisted = null;
     let queuedOffline = false;
     try {
       let sid = activeSessionId;
+      if (!sid && sessionInitPromiseRef.current) {
+        try {
+          sid = await sessionInitPromiseRef.current;
+        } catch {
+          sid = null;
+        }
+      }
       if (!sid) {
         try {
+          await ensureGuestSession();
           const session = await apiFetch('/workouts/sessions', {
             method: 'POST',
+            timeoutMs: 6000,
             body: JSON.stringify({ name: dayTitle || activeExercise.name, planId: 0 }),
           });
           sid = session?.id || null;
@@ -307,13 +379,14 @@ export default function WorkoutsScreen({
       if (sid) {
         persisted = await apiFetch(`/workouts/sessions/${sid}/sets`, {
           method: 'POST',
+          timeoutMs: 6000,
           body: JSON.stringify({
             exerciseId: activeExercise.id,
-            reps,
-            weight: weightKg,
+            reps: safeReps,
+            weight: safeWeight,
           }),
         });
-        setSyncNote(persisted?.isPR ? 'Saved to SQLite — New PR!' : 'Set saved.');
+        setSyncNote(persisted?.isPR ? 'Saved to SQLite — New PR!' : 'Saved to SQLite');
         queryClient.invalidateQueries({ queryKey: ['workoutProgress'] });
         queryClient.invalidateQueries({ queryKey: ['workoutSplits'] });
         queryClient.invalidateQueries({ queryKey: ['workoutSessions'] });
@@ -329,12 +402,12 @@ export default function WorkoutsScreen({
         sessionName: dayTitle || activeExercise.name,
         exerciseId: activeExercise.id,
         exerciseName: activeExercise.name,
-        reps,
-        weightKg,
+        reps: safeReps,
+        weightKg: safeWeight,
         createdAt: new Date().toISOString(),
       });
       setQueuedCount(updatedQueue.length);
-      setSyncNote('Queued offline — will auto-sync when connection returns.');
+      setSyncNote('Queued offline — will sync automatically');
       triggerImpact(Haptics.ImpactFeedbackStyle.Light);
     } finally {
       setSets((prev) => [
@@ -342,15 +415,16 @@ export default function WorkoutsScreen({
         {
           id: persisted?.id ? `s-${persisted.id}` : `${Date.now()}-${prev.length}`,
           serverId: persisted?.id || null,
-          weightKg,
-          reps,
+          weightKg: safeWeight,
+          reps: safeReps,
           exerciseName: activeExercise.name,
           isPR: Boolean(persisted?.isPR),
           queuedOffline,
         },
       ]);
       startRestCountdown(60);
-      setLoggingSet(false);
+      logInFlightRef.current = false;
+      setIsLoggingSet(false);
     }
   };
 
@@ -426,7 +500,10 @@ export default function WorkoutsScreen({
         <FlatList
           data={sets}
           keyExtractor={(item) => item.id}
-          contentContainerStyle={styles.activeListContent}
+          contentContainerStyle={[
+            styles.activeListContent,
+            { paddingBottom: Math.max(insets.bottom + 128, 140) },
+          ]}
           ListHeaderComponent={
             <View style={styles.activeHeaderGap}>
               <FloatingCard animated style={styles.activeCard}>
@@ -455,7 +532,16 @@ export default function WorkoutsScreen({
                   </InsetRow>
                 ) : null}
 
-                {syncNote ? <Text style={styles.syncHint}>{syncNote}</Text> : null}
+                {syncNote ? (
+                  <View style={styles.syncToast}>
+                    <Ionicons
+                      name={isLoggingSet ? 'sync-outline' : 'checkmark-circle-outline'}
+                      size={15}
+                      color={COLORS.coral}
+                    />
+                    <Text style={styles.syncHint}>{syncNote}</Text>
+                  </View>
+                ) : null}
 
                 <View style={styles.rotaryRow}>
                   <GradientRing
@@ -524,7 +610,7 @@ export default function WorkoutsScreen({
                     <Text style={styles.stepperLabel}>Weight (kg)</Text>
                     <View style={styles.stepperControls}>
                       <NeuCircleButton
-                        size={40}
+                        size={48}
                         label="-"
                         onPress={() => {
                           triggerImpact();
@@ -536,7 +622,7 @@ export default function WorkoutsScreen({
                         {weightKg}
                       </Text>
                       <NeuCircleButton
-                        size={40}
+                        size={48}
                         label="+"
                         onPress={() => {
                           triggerImpact();
@@ -551,7 +637,7 @@ export default function WorkoutsScreen({
                     <Text style={styles.stepperLabel}>Reps</Text>
                     <View style={styles.stepperControls}>
                       <NeuCircleButton
-                        size={40}
+                        size={48}
                         label="-"
                         onPress={() => {
                           triggerImpact();
@@ -563,7 +649,7 @@ export default function WorkoutsScreen({
                         {reps}
                       </Text>
                       <NeuCircleButton
-                        size={40}
+                        size={48}
                         label="+"
                         onPress={() => {
                           triggerImpact();
@@ -577,9 +663,11 @@ export default function WorkoutsScreen({
 
                 <View style={styles.activeActionRow}>
                   <GradientPillButton
-                    title={startingSession ? 'Starting...' : 'Log Set'}
+                    title="Log Set"
+                    accessibilityLabel="Log Set"
                     onPress={handleLogSet}
-                    loading={loggingSet}
+                    loading={isLoggingSet}
+                    loadingLabel="Saving..."
                     style={{ flex: 1 }}
                   />
                   {sets.length > 0 ? (
@@ -698,21 +786,37 @@ export default function WorkoutsScreen({
         {dayQueue.length > 0 ? (
           <HeroFloatingCard animated style={styles.queueCard}>
             <View style={styles.queueHeader}>
-              <View style={{ flex: 1 }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={styles.queueLabel}>Split Day Queue</Text>
                 <Text style={styles.queueTitle}>{dayTitle}</Text>
               </View>
-              <Pressable
-                onPress={() => {
-                  setDayQueue([]);
-                  setDayTitle('');
-                }}
-                accessibilityRole="button"
-                accessibilityLabel="Clear split day queue"
-                style={styles.clearQueueBtn}
-              >
-                <Text style={styles.clearQueueText}>Clear</Text>
-              </Pressable>
+              <View style={styles.queueActions}>
+                <Pressable
+                  onPress={() => {
+                    setShowAllLibrary((prev) => !prev);
+                    setMuscleFilter('all');
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={showAllLibrary ? 'Show split day exercises' : 'Browse all exercises'}
+                  style={styles.clearQueueBtn}
+                >
+                  <Text style={styles.clearQueueText}>
+                    {showAllLibrary ? 'Split Day' : 'All Lifts'}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    setDayQueue([]);
+                    setDayTitle('');
+                    setShowAllLibrary(false);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear split day queue"
+                  style={styles.clearQueueBtn}
+                >
+                  <Text style={styles.clearQueueText}>Clear</Text>
+                </Pressable>
+              </View>
             </View>
             <ScrollView
               horizontal
@@ -753,13 +857,16 @@ export default function WorkoutsScreen({
           </FloatingCard>
         ) : (
           <FlatList
-            data={filteredExercises}
-            keyExtractor={(item) => String(item.id)}
+            data={displayedExercises}
+            keyExtractor={(item, idx) => `${String(item.id)}-${idx}`}
             showsVerticalScrollIndicator={false}
-            contentContainerStyle={styles.catalogContent}
+            contentContainerStyle={[
+              styles.catalogContent,
+              { paddingBottom: Math.max(insets.bottom + 128, 140) },
+            ]}
             renderItem={({ item, index }) => {
               const badge = BADGE_LETTERS[index % BADGE_LETTERS.length];
-              const hint = getOverloadHint(item.id);
+              const hint = getOverloadHint(item.id, item._queueItem || null);
               return (
                 <FloatingCard
                   onPress={() => handleStartSession(item)}
@@ -802,6 +909,7 @@ export default function WorkoutsScreen({
                         onPress={() => onSwitchTrainTab('progress')}
                         accessibilityRole="button"
                         accessibilityLabel="Open overload charts"
+                        style={styles.historyLinkBtn}
                       >
                         <Text style={styles.historyLink}>Overload Charts →</Text>
                       </Pressable>
@@ -844,18 +952,33 @@ export default function WorkoutsScreen({
               <Text style={styles.summaryTitle}>{completionSummary?.name}</Text>
               <View style={styles.summaryGrid}>
                 <View style={styles.summaryCell}>
-                  <Text style={styles.summaryVal}>{completionSummary?.durationMinutes}m</Text>
-                  <Text style={styles.summaryLbl}>Duration</Text>
+                  <Text style={styles.summaryVal} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+                    {completionSummary?.durationMinutes}m
+                  </Text>
+                  <Text style={styles.summaryLbl} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+                    Duration
+                  </Text>
                 </View>
                 <View style={styles.summaryCell}>
-                  <Text style={styles.summaryVal}>{completionSummary?.totalSets}</Text>
-                  <Text style={styles.summaryLbl}>Sets</Text>
+                  <Text style={styles.summaryVal} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+                    {completionSummary?.totalSets}
+                  </Text>
+                  <Text style={styles.summaryLbl} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+                    Sets
+                  </Text>
                 </View>
                 <View style={styles.summaryCell}>
-                  <Text style={[styles.summaryVal, { color: COLORS.amber }]}>
+                  <Text
+                    style={[styles.summaryVal, { color: COLORS.amber }]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.75}
+                  >
                     {completionSummary?.totalVolume} kg
                   </Text>
-                  <Text style={styles.summaryLbl}>Volume</Text>
+                  <Text style={styles.summaryLbl} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+                    Volume
+                  </Text>
                 </View>
               </View>
               <GradientPillButton
@@ -904,10 +1027,12 @@ const styles = StyleSheet.create({
     paddingBottom: 10,
   },
   filterPill: {
-    minHeight: 36,
+    minWidth: 48,
+    minHeight: 48,
     justifyContent: 'center',
+    alignItems: 'center',
     paddingHorizontal: 14,
-    paddingVertical: 8,
+    paddingVertical: 10,
     borderRadius: RADII.pill,
   },
   filterPillActive: {
@@ -935,6 +1060,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
     marginBottom: 10,
   },
   queueLabel: {
@@ -947,11 +1073,19 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '800',
   },
+  queueActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
   clearQueueBtn: {
+    minWidth: 48,
+    minHeight: 48,
     paddingHorizontal: 12,
-    paddingVertical: 5,
     borderRadius: RADII.pill,
     backgroundColor: 'rgba(255,255,255,0.1)',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   clearQueueText: {
     color: COLORS.textMutedOnNavy,
@@ -983,7 +1117,7 @@ const styles = StyleSheet.create({
   },
   catalogContent: {
     gap: 10,
-    paddingBottom: 124,
+    paddingBottom: 140,
   },
   exerciseCard: {
     padding: 14,
@@ -1054,6 +1188,12 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: COLORS.textPrimary,
   },
+  historyLinkBtn: {
+    minWidth: 48,
+    minHeight: 48,
+    justifyContent: 'center',
+    paddingHorizontal: 8,
+  },
   historyLink: {
     fontSize: 12,
     fontWeight: '700',
@@ -1083,7 +1223,7 @@ const styles = StyleSheet.create({
   },
   activeListContent: {
     padding: SCREEN_PAD,
-    paddingBottom: 124,
+    paddingBottom: 140,
   },
   activeHeaderGap: {
     gap: SECTION_GAP,
@@ -1121,10 +1261,20 @@ const styles = StyleSheet.create({
     flex: 1,
     ...TABULAR_NUMS,
   },
+  syncToast: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: COLORS.inset,
+    borderRadius: RADII.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
   syncHint: {
+    flex: 1,
     fontSize: 12,
     color: COLORS.coral,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   rotaryRow: {
     flexDirection: 'row',
@@ -1176,7 +1326,8 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.navy,
     borderRadius: RADII.pill,
     paddingHorizontal: 18,
-    minHeight: 46,
+    minWidth: 48,
+    minHeight: 48,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -1222,7 +1373,10 @@ const styles = StyleSheet.create({
     ...TABULAR_NUMS,
   },
   deleteSetBtn: {
-    padding: 6,
+    minWidth: 48,
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   modalBackdrop: {
     flex: 1,
@@ -1251,13 +1405,16 @@ const styles = StyleSheet.create({
   },
   summaryGrid: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 10,
   },
   summaryCell: {
     flex: 1,
+    minWidth: 84,
     backgroundColor: COLORS.navySecondary,
     borderRadius: RADII.sm,
     paddingVertical: 12,
+    paddingHorizontal: 8,
     alignItems: 'center',
   },
   summaryVal: {

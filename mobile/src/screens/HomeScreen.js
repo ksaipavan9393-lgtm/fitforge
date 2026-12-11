@@ -11,7 +11,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import { Pedometer } from 'expo-sensors';
@@ -50,6 +50,7 @@ function getGreetingPrefix() {
 }
 
 export default function HomeScreen({ navigation }) {
+  const insets = useSafeAreaInsets();
   const queryClient = useQueryClient();
   const [today, setToday] = useState(() => getLocalDateKey());
   const todayShort = getLocalDayShortName();
@@ -395,18 +396,21 @@ export default function HomeScreen({ navigation }) {
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <ScrollView
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(insets.bottom + 128, 140) },
+        ]}
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.topBar}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.greeting} numberOfLines={1}>
+            <Text style={styles.greeting} numberOfLines={2}>
               {getGreetingPrefix()}, {firstName}
             </Text>
             <Text style={styles.dateSubtitle}>{new Date().toDateString()}</Text>
           </View>
           <NeuCircleButton
-            size={42}
+            size={48}
             onPress={() => navigation.getParent()?.navigate('Profile') || navigation.navigate('Profile')}
             accessibilityLabel="Open profile and settings"
             icon={<Ionicons name="settings-outline" size={20} color={COLORS.textPrimary} />}
@@ -422,21 +426,23 @@ export default function HomeScreen({ navigation }) {
                 <View style={styles.heroTopRow}>
                   <View style={styles.heroBadge}>
                     <Ionicons name="barbell-outline" size={14} color={COLORS.amber} />
-                    <Text style={styles.heroBadgeText}>
+                    <Text style={styles.heroBadgeText} maxFontSizeMultiplier={1.45}>
                       {activeSplit?.name || '5-Day Hybrid Split'}
                     </Text>
                   </View>
-                  <Text style={styles.heroGoalTag}>{plan.goalLabel}</Text>
+                  <Text style={styles.heroGoalTag} maxFontSizeMultiplier={1.45}>
+                    {plan.goalLabel}
+                  </Text>
                 </View>
 
-                <Text style={styles.heroDayTitle} numberOfLines={1}>
+                <Text style={styles.heroDayTitle} numberOfLines={2}>
                   {todaySplitDay?.dayName || todayShort} ·{' '}
                   {todaySplitDay?.isRestDay
                     ? 'Active Recovery'
                     : todaySplitDay?.focus || 'Training'}
                 </Text>
 
-                <Text style={styles.heroPreview} numberOfLines={2}>
+                <Text style={styles.heroPreview} numberOfLines={3}>
                   {todaySplitDay?.isRestDay
                     ? `Target ${STEP_GOAL.toLocaleString()} recovery steps & hit ${plan.proteinGrams}g protein today.`
                     : (todaySplitDay?.exercises || []).length > 0
@@ -461,7 +467,15 @@ export default function HomeScreen({ navigation }) {
                   onPress={() => navigation.navigate('Eat')}
                   accessibilityLabel="Open daily nutrition diary"
                 >
-                  <Text style={styles.cardLabel}>Calories</Text>
+                  <Text
+                    style={styles.cardLabel}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.72}
+                    maxFontSizeMultiplier={1.45}
+                  >
+                    Calories
+                  </Text>
                   <GradientRing
                     progress={calorieProgress || 0.06}
                     size={106}
@@ -473,13 +487,15 @@ export default function HomeScreen({ navigation }) {
                     style={styles.metricLine}
                     numberOfLines={1}
                     adjustsFontSizeToFit
+                    minimumFontScale={0.75}
+                    maxFontSizeMultiplier={1.4}
                   >
                     {totalCalories} / {plan.dailyCalories} kcal
                   </Text>
                   <Text
                     style={styles.subMetric}
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
+                    numberOfLines={2}
+                    maxFontSizeMultiplier={1.4}
                   >
                     Protein: {totalProtein}g / {plan.proteinGrams}g
                   </Text>
@@ -487,18 +503,26 @@ export default function HomeScreen({ navigation }) {
 
                 <FloatingCard style={styles.colCard}>
                   <View style={styles.stepCardTop}>
-                    <Text style={styles.cardLabel}>Steps</Text>
+                    <Text
+                      style={styles.cardLabel}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.72}
+                      maxFontSizeMultiplier={1.45}
+                    >
+                      Steps
+                    </Text>
                     <Pressable
                       onPress={() => {
                         setManualStepInput(String(displaySteps));
                         setStepModalOpen(true);
                       }}
-                      hitSlop={10}
+                      hitSlop={8}
                       accessibilityRole="button"
                       accessibilityLabel="Edit step count"
                       style={styles.pencilBtn}
                     >
-                      <Ionicons name="create-outline" size={14} color={COLORS.textMuted} />
+                      <Ionicons name="create-outline" size={16} color={COLORS.textMuted} />
                     </Pressable>
                   </View>
 
@@ -520,20 +544,24 @@ export default function HomeScreen({ navigation }) {
                       style={styles.metricLine}
                       numberOfLines={1}
                       adjustsFontSizeToFit
+                      minimumFontScale={0.75}
+                      maxFontSizeMultiplier={1.4}
                     >
                       {Math.round(stepProgress * 100)}% of daily goal
                     </Text>
                     <Text
                       style={[
                         styles.subMetric,
+                        { textAlign: 'center' },
                         pedometerStatus === 'denied' && { color: COLORS.coral },
                       ]}
-                      numberOfLines={1}
+                      numberOfLines={2}
+                      maxFontSizeMultiplier={1.4}
                     >
                       {pedometerStatus === 'active'
                         ? 'Auto pedometer live'
                         : pedometerStatus === 'denied'
-                          ? 'Sensor permission off · Tap to enable'
+                          ? 'Sensor off · Tap to enable'
                           : 'Auto sync ready'}
                     </Text>
                   </Pressable>
@@ -546,16 +574,32 @@ export default function HomeScreen({ navigation }) {
                 <FloatingCard style={styles.colCard}>
                   <View style={styles.iconTitleRow}>
                     <Ionicons name="water" size={16} color={COLORS.hydrationBlue} />
-                    <Text style={styles.cardLabel}>Hydration</Text>
+                    <Text
+                      style={styles.cardLabel}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.72}
+                      maxFontSizeMultiplier={1.45}
+                    >
+                      Hydration
+                    </Text>
                   </View>
                   <Text
                     style={styles.bigNumber}
                     numberOfLines={1}
                     adjustsFontSizeToFit
+                    minimumFontScale={0.75}
+                    maxFontSizeMultiplier={1.45}
                   >
                     {displayWaterMl} ml
                   </Text>
-                  <Text style={styles.subMetric} numberOfLines={1}>
+                  <Text
+                    style={styles.subMetric}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.75}
+                    maxFontSizeMultiplier={1.4}
+                  >
                     Goal: 3,000 ml
                   </Text>
                   <View style={styles.waterBtnRow}>
@@ -566,7 +610,9 @@ export default function HomeScreen({ navigation }) {
                       accessibilityLabel="Subtract 250 ml"
                       style={[styles.waterSmallBtn, FLOATING_BORDER, waterMutating && { opacity: 0.55 }]}
                     >
-                      <Text style={styles.waterSmallText}>-250</Text>
+                      <Text style={styles.waterSmallText} numberOfLines={1} maxFontSizeMultiplier={1.35}>
+                        -250
+                      </Text>
                     </Pressable>
                     <Pressable
                       onPress={() => handleWaterDelta(250)}
@@ -575,7 +621,9 @@ export default function HomeScreen({ navigation }) {
                       accessibilityLabel="Add 250 ml"
                       style={[styles.waterAddBtn, waterMutating && { opacity: 0.6 }]}
                     >
-                      <Text style={styles.waterAddText}>+250 ml</Text>
+                      <Text style={styles.waterAddText} numberOfLines={1} maxFontSizeMultiplier={1.35}>
+                        +250 ml
+                      </Text>
                     </Pressable>
                   </View>
                 </FloatingCard>
@@ -587,12 +635,22 @@ export default function HomeScreen({ navigation }) {
                 >
                   <View style={styles.iconTitleRow}>
                     <Ionicons name="scale-outline" size={16} color={COLORS.coral} />
-                    <Text style={styles.cardLabel}>Body Weight</Text>
+                    <Text
+                      style={styles.cardLabel}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.72}
+                      maxFontSizeMultiplier={1.45}
+                    >
+                      Body Weight
+                    </Text>
                   </View>
                   <Text
                     style={styles.bigNumber}
                     numberOfLines={1}
                     adjustsFontSizeToFit
+                    minimumFontScale={0.75}
+                    maxFontSizeMultiplier={1.45}
                   >
                     {Number(currentWeightKg).toFixed(1)} kg
                   </Text>
@@ -600,11 +658,13 @@ export default function HomeScreen({ navigation }) {
                     style={styles.subMetric}
                     numberOfLines={1}
                     adjustsFontSizeToFit
+                    minimumFontScale={0.75}
+                    maxFontSizeMultiplier={1.4}
                   >
                     Target: {Number(targetWeightKg).toFixed(1)} kg
                   </Text>
                   <View style={styles.weightActionPill}>
-                    <Text style={styles.weightActionText} numberOfLines={2}>
+                    <Text style={styles.weightActionText} numberOfLines={2} maxFontSizeMultiplier={1.4}>
                       Track &amp; Weigh-In →
                     </Text>
                   </View>
@@ -673,7 +733,7 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     padding: SCREEN_PAD,
-    paddingBottom: 124,
+    paddingBottom: 140,
     gap: SECTION_GAP,
   },
   topBar: {
@@ -697,13 +757,16 @@ const styles = StyleSheet.create({
   },
   heroTopRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 6,
   },
   heroBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    flexShrink: 1,
     backgroundColor: 'rgba(255,255,255,0.08)',
     paddingHorizontal: 10,
     paddingVertical: 4,
@@ -713,11 +776,13 @@ const styles = StyleSheet.create({
     color: COLORS.amber,
     fontSize: 11,
     fontWeight: '700',
+    flexShrink: 1,
   },
   heroGoalTag: {
     color: COLORS.textMutedOnNavy,
     fontSize: 11,
     fontWeight: '600',
+    flexShrink: 1,
   },
   heroDayTitle: {
     color: COLORS.textOnNavy,
@@ -745,6 +810,7 @@ const styles = StyleSheet.create({
   },
   stepCardTop: {
     width: '100%',
+    minHeight: 32,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -757,9 +823,12 @@ const styles = StyleSheet.create({
   },
   pencilBtn: {
     position: 'absolute',
-    right: 0,
-    top: -2,
-    padding: 4,
+    right: -10,
+    top: -10,
+    minWidth: 48,
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   cardLabel: {
     fontSize: 13,
@@ -781,7 +850,9 @@ const styles = StyleSheet.create({
   iconTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    justifyContent: 'center',
+    gap: 5,
+    maxWidth: '100%',
   },
   bigNumber: {
     fontSize: 22,
@@ -799,7 +870,8 @@ const styles = StyleSheet.create({
   waterSmallBtn: {
     backgroundColor: COLORS.inset,
     borderRadius: RADII.pill,
-    minHeight: 38,
+    minWidth: 48,
+    minHeight: 48,
     paddingVertical: 8,
     paddingHorizontal: 10,
     alignItems: 'center',
@@ -814,7 +886,7 @@ const styles = StyleSheet.create({
   waterAddBtn: {
     flex: 1,
     minWidth: 72,
-    minHeight: 38,
+    minHeight: 48,
     backgroundColor: COLORS.navy,
     borderRadius: RADII.pill,
     paddingVertical: 8,
@@ -831,6 +903,8 @@ const styles = StyleSheet.create({
   },
   weightActionPill: {
     width: '100%',
+    minHeight: 48,
+    justifyContent: 'center',
     backgroundColor: COLORS.inset,
     borderRadius: RADII.pill,
     paddingVertical: 8,
@@ -879,6 +953,9 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   cancelBtn: {
+    minWidth: 48,
+    minHeight: 48,
+    justifyContent: 'center',
     paddingHorizontal: 14,
     paddingVertical: 12,
   },

@@ -8,7 +8,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { apiFetch } from '../config/api';
@@ -24,6 +24,7 @@ import LegalModal from './LegalModal';
 import { COLORS } from '../theme/tokens';
 
 export default function RegisterScreen({ navigation }) {
+  const insets = useSafeAreaInsets();
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -70,13 +71,16 @@ export default function RegisterScreen({ navigation }) {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={{ flex: 1 }}
       >
         <ScrollView
-          contentContainerStyle={styles.inner}
+          contentContainerStyle={[
+            styles.inner,
+            { paddingBottom: Math.max(insets.bottom + 32, 40) },
+          ]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
@@ -99,6 +103,10 @@ export default function RegisterScreen({ navigation }) {
               placeholder="Alex Sharma"
               value={fullName}
               onChangeText={setFullName}
+              autoCorrect={false}
+              spellCheck={false}
+              autoCapitalize="words"
+              textContentType="name"
               accessibilityLabel="Full Name"
               style={styles.inputGap}
             />
@@ -206,17 +214,22 @@ const styles = StyleSheet.create({
   legalAckWrap: {
     marginTop: 14,
     alignItems: 'center',
+    width: '100%',
   },
   legalAckText: {
     fontSize: 12,
-    lineHeight: 17,
+    lineHeight: 18,
     color: COLORS.textMuted,
     textAlign: 'center',
+    width: '100%',
+    flexShrink: 1,
   },
   legalLinkBtn: {
-    minHeight: 36,
+    minWidth: 48,
+    minHeight: 48,
     justifyContent: 'center',
-    paddingHorizontal: 6,
+    alignItems: 'center',
+    paddingHorizontal: 10,
   },
   legalLinkText: {
     fontSize: 12,
@@ -232,10 +245,12 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   linkButton: {
-    minHeight: 44,
+    minWidth: 48,
+    minHeight: 48,
     justifyContent: 'center',
     alignItems: 'center',
-    marginTop: 8,
+    marginTop: 4,
+    paddingHorizontal: 10,
   },
   linkText: {
     color: COLORS.coral,

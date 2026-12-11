@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { ensureGuestSession } from '../config/api';
 import { GradientPillButton, NeuCard } from '../components/TactileUI';
@@ -28,6 +28,7 @@ const HIGHLIGHTS = [
 ];
 
 export default function WelcomeScreen({ navigation }) {
+  const insets = useSafeAreaInsets();
   const [enteringGuest, setEnteringGuest] = useState(false);
 
   const handleExploreGuest = async () => {
@@ -42,8 +43,14 @@ export default function WelcomeScreen({ navigation }) {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.content}>
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.content,
+          { paddingBottom: Math.max(insets.bottom + 24, 32) },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
         <View style={styles.header}>
           <Text style={styles.title}>Welcome to FitForge</Text>
           <Text style={styles.subtitle}>
@@ -112,13 +119,14 @@ export default function WelcomeScreen({ navigation }) {
             style={styles.ghostButton}
             onPress={handleExploreGuest}
             accessibilityRole="button"
+            accessibilityLabel={enteringGuest ? 'Preparing guest session' : 'Explore without signing in'}
           >
             <Text style={styles.ghostText}>
               {enteringGuest ? 'Preparing guest session...' : 'Explore without signing in'}
             </Text>
           </Pressable>
         </View>
-      </View>
+      </ScrollView>
     </SafeAreaView>
   );
 }
@@ -129,9 +137,10 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.canvas,
   },
   content: {
-    flex: 1,
+    flexGrow: 1,
     padding: 20,
     justifyContent: 'space-between',
+    gap: 16,
   },
   header: {
     marginTop: 18,
@@ -194,7 +203,10 @@ const styles = StyleSheet.create({
     borderRadius: RADII.pill,
     borderWidth: 1,
     borderColor: COLORS.borderLight,
+    minWidth: 48,
     minHeight: 48,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -202,9 +214,13 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
     color: COLORS.textPrimary,
+    textAlign: 'center',
   },
   ghostButton: {
-    minHeight: 44,
+    minWidth: 48,
+    minHeight: 48,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -212,5 +228,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
     color: COLORS.coral,
+    textAlign: 'center',
   },
 });

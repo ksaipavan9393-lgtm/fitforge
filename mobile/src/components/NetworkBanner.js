@@ -64,6 +64,8 @@ export default function NetworkBanner() {
           onPress={handleRetry}
           disabled={checking}
           accessibilityRole="button"
+          accessibilityLabel="Retry network connection"
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           style={styles.retryBtn}
         >
           <Text style={styles.retryText}>{checking ? '...' : 'Retry'}</Text>
@@ -88,7 +90,8 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.navy,
     borderRadius: RADII.pill,
     paddingHorizontal: 14,
-    paddingVertical: 8,
+    paddingVertical: 4,
+    minHeight: 48,
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.14)',
   },
@@ -99,10 +102,13 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   retryBtn: {
+    minWidth: 48,
+    minHeight: 48,
     backgroundColor: 'rgba(255, 138, 43, 0.2)',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingHorizontal: 14,
     borderRadius: RADII.pill,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   retryText: {
     color: COLORS.amber,

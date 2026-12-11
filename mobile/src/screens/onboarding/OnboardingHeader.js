@@ -64,8 +64,8 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   spacer: {
-    width: 46,
-    height: 46,
+    width: 48,
+    height: 48,
   },
   stepText: {
     fontSize: 13,

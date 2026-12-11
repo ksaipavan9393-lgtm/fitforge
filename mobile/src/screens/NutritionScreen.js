@@ -9,7 +9,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -65,6 +65,7 @@ const PORTION_OPTIONS = [
 ];
 
 export default function NutritionScreen() {
+  const insets = useSafeAreaInsets();
   const queryClient = useQueryClient();
   const today = getLocalDateKey();
   const [search, setSearch] = useState('');
@@ -355,7 +356,10 @@ export default function NutritionScreen() {
           keyExtractor={(item) =>
             `${item.isRecipe ? 'rec' : item.isExternal ? 'ext' : 'food'}-${item.id}-${item.name}`
           }
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[
+            styles.listContent,
+            { paddingBottom: Math.max(insets.bottom + 128, 140) },
+          ]}
           keyboardShouldPersistTaps="handled"
           ListHeaderComponent={
             <View style={styles.headerBlock}>
@@ -629,7 +633,7 @@ export default function NutritionScreen() {
                     </Pressable>
                     <NeuCircleButton
                       variant="gradient"
-                      size={42}
+                      size={48}
                       label={isLoggingThis ? '…' : '+'}
                       disabled={isLoggingThis}
                       onPress={() => handleLogFood(item)}
@@ -669,7 +673,7 @@ export default function NutritionScreen() {
                 </View>
                 <NeuCircleButton
                   variant="gradient"
-                  size={42}
+                  size={48}
                   label={isLoggingThis ? '…' : '+'}
                   disabled={isLoggingThis}
                   onPress={() => handleLogFood(item)}
@@ -727,7 +731,7 @@ const styles = StyleSheet.create({
   },
   listContent: {
     padding: SCREEN_PAD,
-    paddingBottom: 124,
+    paddingBottom: 140,
     gap: 10,
   },
   headerBlock: {
@@ -758,7 +762,7 @@ const styles = StyleSheet.create({
   secondaryActionChip: {
     flex: 1,
     minWidth: 140,
-    minHeight: 42,
+    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -813,7 +817,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 3,
+    minHeight: 48,
+    paddingVertical: 8,
   },
   mealTitleLeft: {
     flexDirection: 'row',
@@ -859,7 +864,10 @@ const styles = StyleSheet.create({
     ...TABULAR_NUMS,
   },
   deleteChip: {
-    padding: 6,
+    minWidth: 48,
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   controlsCard: {
     gap: 8,
@@ -879,10 +887,12 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   smallPill: {
-    minHeight: 34,
+    minWidth: 48,
+    minHeight: 48,
     justifyContent: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     borderRadius: RADII.pill,
   },
   smallPillNavy: {
@@ -909,21 +919,26 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   catPill: {
+    minWidth: 48,
+    minHeight: 48,
     borderRadius: RADII.pill,
     overflow: 'hidden',
   },
   catPillInactive: {
     backgroundColor: COLORS.surface,
-    minHeight: 36,
+    minWidth: 48,
+    minHeight: 48,
     justifyContent: 'center',
+    alignItems: 'center',
     paddingHorizontal: 14,
-    paddingVertical: 8,
+    paddingVertical: 10,
   },
   catGradient: {
-    minHeight: 36,
+    minHeight: 48,
     justifyContent: 'center',
+    alignItems: 'center',
     paddingHorizontal: 15,
-    paddingVertical: 8,
+    paddingVertical: 10,
     borderRadius: RADII.pill,
   },
   catTextActive: {
@@ -987,7 +1002,10 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   recipeDeleteBtn: {
-    padding: 8,
+    minWidth: 48,
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
     borderRadius: RADII.pill,
     backgroundColor: 'rgba(255,255,255,0.08)',
   },
