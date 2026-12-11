@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -21,7 +22,7 @@ import ProfileScreen from './src/screens/ProfileScreen';
 import TabNavigator from './src/navigation/TabNavigator';
 import NetworkBanner from './src/components/NetworkBanner';
 import { useFitForgeStore } from './src/store/onboardingStore';
-import { COLORS } from './src/theme/tokens';
+import { COLORS, RADII } from './src/theme/tokens';
 
 const Stack = createNativeStackNavigator();
 const queryClient = new QueryClient({
@@ -33,6 +34,41 @@ const queryClient = new QueryClient({
   },
 });
 
+class AppErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <View style={errorStyles.container}>
+          <View style={errorStyles.card}>
+            <Text style={errorStyles.title}>Something hit a snag</Text>
+            <Text style={errorStyles.copy}>
+              FitForge encountered an unexpected display issue. Your offline workouts and hydration logs remain safely stored.
+            </Text>
+            <Pressable
+              onPress={() => this.setState({ hasError: false })}
+              accessibilityRole="button"
+              accessibilityLabel="Reload FitForge"
+              style={errorStyles.btn}
+            >
+              <Text style={errorStyles.btnText}>Reload FitForge</Text>
+            </Pressable>
+          </View>
+        </View>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function AppRoot() {
   const hydrate = useFitForgeStore((s) => s.hydrate);
 
@@ -43,33 +79,77 @@ export default function AppRoot() {
   return (
     <SafeAreaProvider>
       <QueryClientProvider client={queryClient}>
-        <NavigationContainer>
-          <StatusBar style="dark" />
-          <NetworkBanner />
-          <Stack.Navigator
-            initialRouteName="Splash"
-            screenOptions={{
-              headerShown: false,
-              contentStyle: { backgroundColor: COLORS.canvas },
-            }}
-          >
-            <Stack.Screen name="Splash" component={SplashScreen} />
-            <Stack.Screen name="Welcome" component={WelcomeScreen} />
-            <Stack.Screen name="Login" component={LoginScreen} />
-            <Stack.Screen name="Register" component={RegisterScreen} />
-            <Stack.Screen name="ForgotPassword" component={ForgotPasswordScreen} />
-            <Stack.Screen name="ResetPassword" component={ResetPasswordScreen} />
-            <Stack.Screen name="OnboardingStep1" component={Step1BodyMetricsScreen} />
-            <Stack.Screen name="OnboardingStep2" component={Step2GoalScreen} />
-            <Stack.Screen name="OnboardingStep3" component={Step3ActivityScreen} />
-            <Stack.Screen name="OnboardingStep4" component={Step4PreferencesScreen} />
-            <Stack.Screen name="Profile" component={ProfileScreen} />
-            <Stack.Screen name="Progress" component={ProgressScreen} />
-            <Stack.Screen name="SplitPlanner" component={SplitPlannerScreen} />
-            <Stack.Screen name="TabNavigator" component={TabNavigator} />
-          </Stack.Navigator>
-        </NavigationContainer>
+        <AppErrorBoundary>
+          <NavigationContainer>
+            <StatusBar style="dark" />
+            <NetworkBanner />
+            <Stack.Navigator
+              initialRouteName="Splash"
+              screenOptions={{
+                headerShown: false,
+                contentStyle: { backgroundColor: COLORS.canvas },
+              }}
+            >
+              <Stack.Screen name="Splash" component={SplashScreen} />
+              <Stack.Screen name="Welcome" component={WelcomeScreen} />
+              <Stack.Screen name="Login" component={LoginScreen} />
+              <Stack.Screen name="Register" component={RegisterScreen} />
+              <Stack.Screen name="ForgotPassword" component={ForgotPasswordScreen} />
+              <Stack.Screen name="ResetPassword" component={ResetPasswordScreen} />
+              <Stack.Screen name="OnboardingStep1" component={Step1BodyMetricsScreen} />
+              <Stack.Screen name="OnboardingStep2" component={Step2GoalScreen} />
+              <Stack.Screen name="OnboardingStep3" component={Step3ActivityScreen} />
+              <Stack.Screen name="OnboardingStep4" component={Step4PreferencesScreen} />
+              <Stack.Screen name="Profile" component={ProfileScreen} />
+              <Stack.Screen name="Progress" component={ProgressScreen} />
+              <Stack.Screen name="SplitPlanner" component={SplitPlannerScreen} />
+              <Stack.Screen name="TabNavigator" component={TabNavigator} />
+            </Stack.Navigator>
+          </NavigationContainer>
+        </AppErrorBoundary>
       </QueryClientProvider>
     </SafeAreaProvider>
   );
 }
+
+const errorStyles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: COLORS.canvas,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  card: {
+    width: '100%',
+    maxWidth: 420,
+    backgroundColor: COLORS.surface,
+    borderRadius: RADII.lg,
+    padding: 20,
+    gap: 12,
+  },
+  title: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: COLORS.textPrimary,
+  },
+  copy: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: COLORS.textMuted,
+  },
+  btn: {
+    minHeight: 48,
+    minWidth: 48,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.coral,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 18,
+  },
+  btnText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: COLORS.textOnNavy,
+  },
+});

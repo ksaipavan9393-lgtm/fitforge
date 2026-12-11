@@ -26,16 +26,16 @@ const LEGAL_SECTIONS = [
   {
     id: 'storage',
     icon: 'server-outline',
-    title: 'Data We Store Locally & in SQLite',
+    title: 'Data We Collect & Store (DPDP & Play Data Safety)',
     body:
-      'FitForge stores your account details, body metrics (age, gender, height, weight, targets), workout plans and logged sets, food and water logs, step counts, and AI Coach conversations in our SQLite database to sync your progress across sessions. Offline workout sets, daily steps, hydration cache, and session tokens are stored locally on your device and cleared on Sign Out or Account Deletion.',
+      'FitForge collects and stores only what is needed to run your fitness tracker: email/account identifiers, guest device ID (if exploring without signing up), body metrics (age, gender, height, weight, targets), workout splits and sets, food and water logs, step counts, and AI Coach history. Data is synced to SQLite on our API server and cached locally in AsyncStorage and Expo SecureStore for offline resilience.',
   },
   {
     id: 'ai',
     icon: 'sparkles-outline',
-    title: 'AI Coach Processing & Privacy',
+    title: 'Third-Party AI & Nutrition Lookup (NVIDIA NIM & Open Food Facts)',
     body:
-      'When you message AI Coach, your prompt and fitness summary (such as calorie target, goal, and dietary notes) are processed strictly to generate training and nutrition guidance. FitForge never sells your personal data or shares your logs with third-party advertisers.',
+      'When you use AI Coach, your chat prompt and fitness summary are transmitted to NVIDIA NIM (or our configured LLM provider) solely to generate coaching guidance. When you use Snap Meal photo analysis, uploaded meal photos and food hints may be transmitted to NVIDIA NIM vision inference to estimate dish names and household portions; we do not permanently store raw meal photo bytes on the server. When you scan a barcode or search external foods, product codes/terms may be queried against Open Food Facts. FitForge never sells your personal data or shares it for third-party advertising.',
   },
   {
     id: 'medical',
@@ -47,9 +47,9 @@ const LEGAL_SECTIONS = [
   {
     id: 'deletion',
     icon: 'trash-outline',
-    title: 'Your Data Rights & Permanent Deletion',
+    title: 'Consent, Withdrawal & Permanent Deletion Rights (India DPDP Act)',
     body:
-      'You may permanently delete your account and all associated profile metrics, workouts, food/water logs, measurements, step history, and AI conversations at any time from Profile & Goals using "Delete Account & All Data". Deletion is immediate and irreversible.',
+      'You may review these terms before creating an account, withdraw consent by stopping AI/camera features, or permanently delete your account and all associated server SQLite records and local AsyncStorage/SecureStore tokens at any time from Profile & Goals using "Delete Account & All Data". Deletion is immediate, cascading across all user tables, and irreversible.',
   },
 ];
 

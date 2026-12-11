@@ -511,6 +511,18 @@ public class ApiIntegrationTests : IClassFixture<FitForgeTestFactory>
         var foodId = foods![0].GetProperty("id").GetInt32();
         Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/nutrition/logs", new { foodItemId = foodId, mealName = "Lunch", portionSize = 100.0, date = today })).StatusCode);
 
+        var customFoodName = $"Private Purge Food {Guid.NewGuid():N}";
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/foods/custom", new
+        {
+            name = customFoodName,
+            category = "protein",
+            caloriesPer100g = 150,
+            proteinPer100g = 25,
+            carbsPer100g = 2,
+            fatPer100g = 4,
+            servingSizeDefault = 100
+        })).StatusCode);
+
         var exercises = await client.GetFromJsonAsync<JsonElement[]>("/api/exercises", JsonOpts);
         var exId = exercises![0].GetProperty("id").GetInt32();
         var sessionResp = await client.PostAsJsonAsync("/api/workouts/sessions", new { name = "Delete Test Session", planId = 0 });
@@ -556,6 +568,8 @@ public class ApiIntegrationTests : IClassFixture<FitForgeTestFactory>
         var db = scope.ServiceProvider.GetRequiredService<FitForgeDbContext>();
         var userRow = await db.Users.IgnoreQueryFilters().FirstOrDefaultAsync(u => u.Email == email);
         Assert.Null(userRow);
+        var customRow = await db.FoodItems.IgnoreQueryFilters().FirstOrDefaultAsync(f => f.Name == customFoodName);
+        Assert.Null(customRow);
     }
 
     [Fact]
@@ -575,7 +589,11 @@ public class ApiIntegrationTests : IClassFixture<FitForgeTestFactory>
         var badBarcodeResp = await client.GetAsync("/api/foods/barcode/a!");
         Assert.Equal(HttpStatusCode.BadRequest, badBarcodeResp.StatusCode);
 
-        // 3. Cached barcode in SQLite resolves with cached=true and full macro fields
+        // 3. Cached barcode in SQLite resolves for owner with cached=true, and stays isolated from other users (IDOR guard)
+        var (clientOther, _, _) = await CreateAuthenticatedClientAsync();
+        var unauthBarcode = await _factory.CreateClient().GetAsync($"/api/foods/barcode/{testBarcode}");
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthBarcode.StatusCode);
+
         var customResp = await client.PostAsJsonAsync("/api/foods/custom", new
         {
             name = "Cached Whey Shake",
@@ -590,6 +608,9 @@ public class ApiIntegrationTests : IClassFixture<FitForgeTestFactory>
         });
         Assert.Equal(HttpStatusCode.Created, customResp.StatusCode);
 
+        var crossTenantBarcode = await clientOther.GetAsync($"/api/foods/barcode/{testBarcode}");
+        Assert.Equal(HttpStatusCode.NotFound, crossTenantBarcode.StatusCode);
+
         var cachedResp = await client.GetAsync($"/api/foods/barcode/{testBarcode}");
         Assert.Equal(HttpStatusCode.OK, cachedResp.StatusCode);
         var cachedBody = await cachedResp.Content.ReadFromJsonAsync<JsonElement>(JsonOpts);
@@ -598,7 +619,15 @@ public class ApiIntegrationTests : IClassFixture<FitForgeTestFactory>
         Assert.Equal(380, cachedBody.GetProperty("caloriesPer100g").GetInt32());
         Assert.Equal(78, cachedBody.GetProperty("proteinPer100g").GetInt32());
 
-        // 4. Meal photo scan returns structured Indian household items without standalone plain curd
+        // 4. Meal photo scan requires auth and returns structured Indian household items without standalone plain curd
+        var unauthScan = await _factory.CreateClient().PostAsJsonAsync("/api/nutrition/scan-photo", new
+        {
+            imageBase64 = "AAAA",
+            mimeType = "image/jpeg",
+            mealType = "Lunch"
+        });
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthScan.StatusCode);
+
         var scanResp = await client.PostAsJsonAsync("/api/nutrition/scan-photo", new
         {
             imageBase64 = Convert.ToBase64String(new byte[] { 0xFF, 0xD8, 0xFF, 0xE0 }),

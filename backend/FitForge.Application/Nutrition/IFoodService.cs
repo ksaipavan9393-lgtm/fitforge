@@ -16,5 +16,5 @@ public interface IFoodService
         int limit = 300,
         CancellationToken cancellationToken = default);
     Task<FoodItemDto> CreateCustomFoodAsync(int userId, CreateCustomFoodRequest request);
-    Task<FoodItemDto?> LookupBarcodeAsync(string barcode, CancellationToken cancellationToken = default);
+    Task<FoodItemDto?> LookupBarcodeAsync(string barcode, int? userId = null, CancellationToken cancellationToken = default);
 }

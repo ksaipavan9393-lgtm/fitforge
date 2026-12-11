@@ -265,7 +265,7 @@ public class FoodService : IFoodService
         return ToDto(item);
     }
 
-    public async Task<FoodItemDto?> LookupBarcodeAsync(string barcode, CancellationToken cancellationToken = default)
+    public async Task<FoodItemDto?> LookupBarcodeAsync(string barcode, int? userId = null, CancellationToken cancellationToken = default)
     {
         var normalized = (barcode ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(normalized))
@@ -273,7 +273,10 @@ public class FoodService : IFoodService
 
         var cached = await _context.FoodItems
             .AsNoTracking()
-            .FirstOrDefaultAsync(f => f.Barcode == normalized, cancellationToken);
+            .Where(f => f.Barcode == normalized &&
+                        (f.CreatedByUserId == null || (userId.HasValue && f.CreatedByUserId == userId.Value)))
+            .OrderByDescending(f => f.CreatedByUserId.HasValue)
+            .FirstOrDefaultAsync(cancellationToken);
 
         if (cached != null)
             return ToDto(cached, true, null);

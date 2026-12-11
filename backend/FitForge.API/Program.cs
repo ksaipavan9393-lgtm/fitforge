@@ -16,6 +16,20 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 
+static RateLimitPartition<string> BuildUserOrIpPartition(HttpContext httpContext, int permitLimit)
+{
+    var userId = httpContext.User?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+    var partitionKey = !string.IsNullOrWhiteSpace(userId)
+        ? $"user:{userId}"
+        : $"ip:{httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown"}";
+    return RateLimitPartition.GetFixedWindowLimiter(partitionKey, _ => new FixedWindowRateLimiterOptions
+    {
+        Window = TimeSpan.FromMinutes(1),
+        PermitLimit = permitLimit,
+        QueueLimit = 0
+    });
+}
+
 LoadDotEnvFile();
 
 var builder = WebApplication.CreateBuilder(args);
@@ -39,23 +53,13 @@ builder.Services.AddRateLimiter(options =>
         return RateLimitPartition.GetFixedWindowLimiter(ipKey, _ => new FixedWindowRateLimiterOptions
         {
             Window = TimeSpan.FromMinutes(1),
-            PermitLimit = 60,
-            QueueLimit = 0
-        });
-    });
-    options.AddPolicy("ai", httpContext =>
-    {
-        var userId = httpContext.User?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-        var partitionKey = !string.IsNullOrWhiteSpace(userId)
-            ? $"user:{userId}"
-            : $"ip:{httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown"}";
-        return RateLimitPartition.GetFixedWindowLimiter(partitionKey, _ => new FixedWindowRateLimiterOptions
-        {
-            Window = TimeSpan.FromMinutes(1),
             PermitLimit = 40,
             QueueLimit = 0
         });
     });
+    options.AddPolicy("ai", httpContext => BuildUserOrIpPartition(httpContext, 25));
+    options.AddPolicy("vision", httpContext => BuildUserOrIpPartition(httpContext, 10));
+    options.AddPolicy("barcode", httpContext => BuildUserOrIpPartition(httpContext, 25));
 });
 
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>();
@@ -177,6 +181,14 @@ else
     app.UseHsts();
     app.UseHttpsRedirection();
 }
+
+app.Use(async (context, next) =>
+{
+    context.Response.Headers.TryAdd("X-Content-Type-Options", "nosniff");
+    context.Response.Headers.TryAdd("X-Frame-Options", "DENY");
+    context.Response.Headers.TryAdd("Referrer-Policy", "no-referrer");
+    await next();
+});
 
 app.UseCors("ExpoLanCors");
 app.UseRateLimiter();

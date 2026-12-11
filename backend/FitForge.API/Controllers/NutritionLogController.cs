@@ -1,6 +1,7 @@
 using FitForge.Application.Nutrition;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace FitForge.API.Controllers;
 
@@ -98,9 +99,12 @@ public class NutritionLogController : ControllerBase
     }
 
     [HttpPost("scan-photo")]
-    [AllowAnonymous]
+    [EnableRateLimiting("vision")]
+    [RequestSizeLimit(10_485_760)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<ActionResult<ScanMealPhotoResponse>> ScanMealPhoto(
         [FromBody] ScanMealPhotoRequest request,
         CancellationToken cancellationToken = default)

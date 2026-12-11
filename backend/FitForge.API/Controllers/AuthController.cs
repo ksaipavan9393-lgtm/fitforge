@@ -559,6 +559,7 @@ public class AuthController : ControllerBase
         }
 
         await _context.FoodLogs.Where(f => f.UserId == userId).ExecuteDeleteAsync();
+        await _context.FoodItems.Where(f => f.CreatedByUserId == userId).ExecuteDeleteAsync();
         await _context.CustomFoods.Where(c => c.UserId == userId).ExecuteDeleteAsync();
         await _context.Meals.Where(m => m.UserId == userId).ExecuteDeleteAsync();
         await _context.WaterLogs.Where(w => w.UserId == userId).ExecuteDeleteAsync();

@@ -178,6 +178,7 @@ export default function FoodScannerModal({
     setScanningActive(false);
     setLookingUp(true);
     try {
+      await ensureGuestSession();
       const data = await apiFetch(`/foods/barcode/${encodeURIComponent(code)}`, {
         timeoutMs: 8000,
       });
@@ -304,6 +305,7 @@ export default function FoodScannerModal({
     setAnalyzingPhoto(true);
     setPhotoError('');
     try {
+      await ensureGuestSession();
       const resp = await apiFetch('/nutrition/scan-photo', {
         method: 'POST',
         timeoutMs: 12000,
@@ -829,6 +831,9 @@ export default function FoodScannerModal({
                     loading={analyzingPhoto}
                     loadingLabel="Analyzing..."
                   />
+                  <Text style={styles.subtitle}>
+                    Meal photos &amp; hints may be processed via NVIDIA NIM AI strictly for macro estimation.
+                  </Text>
                 </FloatingCard>
 
                 {scannedItems.length > 0 ? (

@@ -25,9 +25,13 @@ public class CreateFoodLogRequest
     public int? FoodItemId { get; set; }
     public int? CustomFoodId { get; set; }
     public ExternalFoodPayload? ExternalFood { get; set; }
+    [MaxLength(64)]
     public string MealName { get; set; } = "Daily";
+    [Range(0.1, 10000)]
     public double? PortionSize { get; set; }
+    [Range(0.1, 100)]
     public double? Servings { get; set; }
+    [MaxLength(32)]
     public string? Date { get; set; }
 }
 

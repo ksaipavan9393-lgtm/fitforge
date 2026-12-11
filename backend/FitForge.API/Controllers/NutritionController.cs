@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using FitForge.Application.Nutrition;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace FitForge.API.Controllers;
 
@@ -59,9 +60,11 @@ public class NutritionController : ControllerBase
 
     [HttpGet("foods/barcode/{barcode}")]
     [HttpGet("/api/foods/barcode/{barcode}")]
-    [AllowAnonymous]
+    [Authorize]
+    [EnableRateLimiting("barcode")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetFoodByBarcode(string barcode, CancellationToken cancellationToken = default)
     {
@@ -71,7 +74,7 @@ public class NutritionController : ControllerBase
             return BadRequest(new { error = "Barcode must be 4-32 alphanumeric characters." });
         }
 
-        var food = await _foodService.LookupBarcodeAsync(normalized, cancellationToken);
+        var food = await _foodService.LookupBarcodeAsync(normalized, TryGetUserId(), cancellationToken);
         if (food == null)
         {
             return NotFound(new
