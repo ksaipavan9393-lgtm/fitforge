@@ -131,6 +131,10 @@ public class FitForgeDbContext : DbContext
 
     private void ConfigureMealsAndFoodLogs(ModelBuilder modelBuilder)
     {
+        var foodItem = modelBuilder.Entity<FoodItem>();
+        foodItem.Property(f => f.Barcode).HasMaxLength(64);
+        foodItem.HasIndex(f => f.Barcode);
+
         var entity = modelBuilder.Entity<FoodLog>();
         entity.HasOne(f => f.FoodItem).WithMany(i => i.FoodLogs).HasForeignKey(f => f.FoodItemId).IsRequired(false);
         entity.HasOne(f => f.CustomFood).WithMany(c => c.FoodLogs).HasForeignKey(f => f.CustomFoodId).IsRequired(false);

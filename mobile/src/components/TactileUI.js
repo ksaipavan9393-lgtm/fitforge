@@ -681,7 +681,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     borderRadius: RADII.sm,
-    minHeight: 46,
+    minWidth: 48,
+    minHeight: 48,
     paddingHorizontal: 14,
   },
   inputLight: {
@@ -701,7 +702,7 @@ const styles = StyleSheet.create({
   inputField: {
     flex: 1,
     fontSize: 15,
-    minHeight: 42,
+    minHeight: 48,
   },
   inputFieldMultiline: {
     minHeight: 72,

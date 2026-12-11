@@ -10,4 +10,5 @@ public interface INutritionService : IFoodService
     Task<IEnumerable<RecipeDto>> GetRecipesAsync();
     Task<RecipeDto> CreateRecipeAsync(CreateRecipeRequest request);
     Task<bool> DeleteRecipeAsync(int id);
+    Task<ScanMealPhotoResponse> ScanMealPhotoAsync(ScanMealPhotoRequest request, CancellationToken cancellationToken = default);
 }

@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text.RegularExpressions;
 using FitForge.Application.Nutrition;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -54,6 +55,44 @@ public class NutritionController : ControllerBase
 
         var created = await _foodService.CreateCustomFoodAsync(userId.Value, request);
         return Created("", created);
+    }
+
+    [HttpGet("foods/barcode/{barcode}")]
+    [HttpGet("/api/foods/barcode/{barcode}")]
+    [AllowAnonymous]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetFoodByBarcode(string barcode, CancellationToken cancellationToken = default)
+    {
+        var normalized = (barcode ?? string.Empty).Trim();
+        if (!Regex.IsMatch(normalized, @"^[A-Za-z0-9\-]{4,32}$"))
+        {
+            return BadRequest(new { error = "Barcode must be 4-32 alphanumeric characters." });
+        }
+
+        var food = await _foodService.LookupBarcodeAsync(normalized, cancellationToken);
+        if (food == null)
+        {
+            return NotFound(new
+            {
+                error = $"Barcode {normalized} was not found in SQLite or Open Food Facts.",
+                barcode = normalized,
+                manualEntry = new CreateCustomFoodRequest
+                {
+                    Barcode = normalized,
+                    Name = string.Empty,
+                    Category = "ingredient",
+                    CaloriesPer100g = 0,
+                    ProteinPer100g = 0,
+                    CarbsPer100g = 0,
+                    FatPer100g = 0,
+                    ServingSizeDefault = 100
+                }
+            });
+        }
+
+        return Ok(food);
     }
 
     [HttpGet("foods/{name}")]

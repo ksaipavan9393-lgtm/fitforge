@@ -557,4 +557,76 @@ public class ApiIntegrationTests : IClassFixture<FitForgeTestFactory>
         var userRow = await db.Users.IgnoreQueryFilters().FirstOrDefaultAsync(u => u.Email == email);
         Assert.Null(userRow);
     }
+
+    [Fact]
+    public async Task BarcodeLookup_And_MealPhotoScan_ReturnStructuredNutrition()
+    {
+        var (client, _, _) = await CreateAuthenticatedClientAsync();
+        var testBarcode = $"890999{Random.Shared.Next(100000, 999999)}";
+
+        // 1. Unknown barcode returns 404 with manualEntry fallback payload
+        var unknownResp = await client.GetAsync($"/api/foods/barcode/{testBarcode}");
+        Assert.Equal(HttpStatusCode.NotFound, unknownResp.StatusCode);
+        var unknownBody = await unknownResp.Content.ReadFromJsonAsync<JsonElement>(JsonOpts);
+        Assert.Equal(testBarcode, unknownBody.GetProperty("barcode").GetString());
+        Assert.True(unknownBody.TryGetProperty("manualEntry", out _));
+
+        // 2. Invalid barcode format returns 400 Bad Request
+        var badBarcodeResp = await client.GetAsync("/api/foods/barcode/a!");
+        Assert.Equal(HttpStatusCode.BadRequest, badBarcodeResp.StatusCode);
+
+        // 3. Cached barcode in SQLite resolves with cached=true and full macro fields
+        var customResp = await client.PostAsJsonAsync("/api/foods/custom", new
+        {
+            name = "Cached Whey Shake",
+            barcode = testBarcode,
+            category = "protein",
+            caloriesPer100g = 380,
+            proteinPer100g = 78,
+            carbsPer100g = 8,
+            fatPer100g = 4,
+            servingSizeDefault = 32,
+            isVegetarian = true
+        });
+        Assert.Equal(HttpStatusCode.Created, customResp.StatusCode);
+
+        var cachedResp = await client.GetAsync($"/api/foods/barcode/{testBarcode}");
+        Assert.Equal(HttpStatusCode.OK, cachedResp.StatusCode);
+        var cachedBody = await cachedResp.Content.ReadFromJsonAsync<JsonElement>(JsonOpts);
+        Assert.Equal("Cached Whey Shake", cachedBody.GetProperty("name").GetString());
+        Assert.True(cachedBody.GetProperty("cached").GetBoolean());
+        Assert.Equal(380, cachedBody.GetProperty("caloriesPer100g").GetInt32());
+        Assert.Equal(78, cachedBody.GetProperty("proteinPer100g").GetInt32());
+
+        // 4. Meal photo scan returns structured Indian household items without standalone plain curd
+        var scanResp = await client.PostAsJsonAsync("/api/nutrition/scan-photo", new
+        {
+            imageBase64 = Convert.ToBase64String(new byte[] { 0xFF, 0xD8, 0xFF, 0xE0 }),
+            mimeType = "image/jpeg",
+            mealType = "Lunch",
+            hintText = "roti, dal, paneer"
+        });
+        Assert.Equal(HttpStatusCode.OK, scanResp.StatusCode);
+        var scanBody = await scanResp.Content.ReadFromJsonAsync<JsonElement>(JsonOpts);
+        Assert.Equal("Lunch", scanBody.GetProperty("mealType").GetString());
+        var items = scanBody.GetProperty("items").EnumerateArray().ToList();
+        Assert.NotEmpty(items);
+        foreach (var item in items)
+        {
+            var name = item.GetProperty("name").GetString() ?? "";
+            Assert.False(string.Equals(name, "Curd", StringComparison.OrdinalIgnoreCase));
+            Assert.False(string.Equals(name, "Plain Curd", StringComparison.OrdinalIgnoreCase));
+            Assert.True(item.GetProperty("grams").GetDouble() > 0);
+            Assert.False(string.IsNullOrWhiteSpace(item.GetProperty("portionLabel").GetString()));
+        }
+
+        // 5. Invalid mime type is rejected with 400 Bad Request
+        var badScan = await client.PostAsJsonAsync("/api/nutrition/scan-photo", new
+        {
+            imageBase64 = "AAAA",
+            mimeType = "text/plain",
+            mealType = "Lunch"
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, badScan.StatusCode);
+    }
 }

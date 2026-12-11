@@ -350,8 +350,22 @@ export default function WorkoutsScreen({
         ? Math.round(Number(reps))
         : 1;
 
-    let persisted = null;
-    let queuedOffline = false;
+    const tempId = `opt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setSets((prev) => [
+      ...prev,
+      {
+        id: tempId,
+        serverId: null,
+        weightKg: safeWeight,
+        reps: safeReps,
+        exerciseName: activeExercise.name,
+        isPR: false,
+        pendingSync: true,
+        queuedOffline: false,
+      },
+    ]);
+    startRestCountdown(60);
+
     try {
       let sid = activeSessionId;
       if (!sid && sessionInitPromiseRef.current) {
@@ -377,7 +391,7 @@ export default function WorkoutsScreen({
       }
 
       if (sid) {
-        persisted = await apiFetch(`/workouts/sessions/${sid}/sets`, {
+        const persisted = await apiFetch(`/workouts/sessions/${sid}/sets`, {
           method: 'POST',
           timeoutMs: 6000,
           body: JSON.stringify({
@@ -386,6 +400,20 @@ export default function WorkoutsScreen({
             weight: safeWeight,
           }),
         });
+        setSets((prev) =>
+          prev.map((item) =>
+            item.id === tempId
+              ? {
+                  ...item,
+                  id: persisted?.id ? `s-${persisted.id}` : tempId,
+                  serverId: persisted?.id || null,
+                  isPR: Boolean(persisted?.isPR),
+                  pendingSync: false,
+                  queuedOffline: false,
+                }
+              : item
+          )
+        );
         setSyncNote(persisted?.isPR ? 'Saved to SQLite — New PR!' : 'Saved to SQLite');
         queryClient.invalidateQueries({ queryKey: ['workoutProgress'] });
         queryClient.invalidateQueries({ queryKey: ['workoutSplits'] });
@@ -395,7 +423,6 @@ export default function WorkoutsScreen({
       }
       triggerSuccess();
     } catch {
-      queuedOffline = true;
       const updatedQueue = await enqueueWorkoutSet({
         localId: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         sessionId: activeSessionId || null,
@@ -407,22 +434,16 @@ export default function WorkoutsScreen({
         createdAt: new Date().toISOString(),
       });
       setQueuedCount(updatedQueue.length);
+      setSets((prev) =>
+        prev.map((item) =>
+          item.id === tempId
+            ? { ...item, pendingSync: false, queuedOffline: true }
+            : item
+        )
+      );
       setSyncNote('Queued offline — will sync automatically');
       triggerImpact(Haptics.ImpactFeedbackStyle.Light);
     } finally {
-      setSets((prev) => [
-        ...prev,
-        {
-          id: persisted?.id ? `s-${persisted.id}` : `${Date.now()}-${prev.length}`,
-          serverId: persisted?.id || null,
-          weightKg: safeWeight,
-          reps: safeReps,
-          exerciseName: activeExercise.name,
-          isPR: Boolean(persisted?.isPR),
-          queuedOffline,
-        },
-      ]);
-      startRestCountdown(60);
       logInFlightRef.current = false;
       setIsLoggingSet(false);
     }
@@ -506,7 +527,7 @@ export default function WorkoutsScreen({
           ]}
           ListHeaderComponent={
             <View style={styles.activeHeaderGap}>
-              <FloatingCard animated style={styles.activeCard}>
+              <FloatingCard style={styles.activeCard}>
                 <View style={styles.cardHeader}>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.categoryTag}>{activeExercise.category}</Text>
@@ -525,23 +546,34 @@ export default function WorkoutsScreen({
                   />
                 </View>
 
-                {activeHint ? (
-                  <InsetRow style={styles.hintBanner}>
-                    <Ionicons name="trending-up" size={15} color={COLORS.coral} />
-                    <Text style={styles.hintBannerText}>{activeHint.label}</Text>
-                  </InsetRow>
-                ) : null}
-
-                {syncNote ? (
-                  <View style={styles.syncToast}>
-                    <Ionicons
-                      name={isLoggingSet ? 'sync-outline' : 'checkmark-circle-outline'}
-                      size={15}
-                      color={COLORS.coral}
-                    />
-                    <Text style={styles.syncHint}>{syncNote}</Text>
-                  </View>
-                ) : null}
+                <View style={styles.statusSlot}>
+                  {syncNote ? (
+                    <View style={styles.syncToast}>
+                      <Ionicons
+                        name={isLoggingSet ? 'sync-outline' : 'checkmark-circle-outline'}
+                        size={15}
+                        color={COLORS.coral}
+                      />
+                      <Text style={styles.syncHint} numberOfLines={1}>
+                        {syncNote}
+                      </Text>
+                    </View>
+                  ) : activeHint ? (
+                    <View style={styles.syncToast}>
+                      <Ionicons name="trending-up" size={15} color={COLORS.coral} />
+                      <Text style={styles.hintBannerText} numberOfLines={1}>
+                        {activeHint.label}
+                      </Text>
+                    </View>
+                  ) : (
+                    <View style={styles.syncToastPlaceholder}>
+                      <Ionicons name="checkmark-done-outline" size={15} color={COLORS.textMuted} />
+                      <Text style={styles.placeholderStatusText} numberOfLines={1}>
+                        Ready to log working set
+                      </Text>
+                    </View>
+                  )}
+                </View>
 
                 <View style={styles.rotaryRow}>
                   <GradientRing
@@ -705,7 +737,8 @@ export default function WorkoutsScreen({
                 </LinearGradient>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.setTitle}>
-                    Set {index + 1} {item.isPR ? '· PR' : ''}
+                    Set {index + 1}
+                    {item.isPR ? ' · PR' : item.pendingSync ? ' · Saving...' : item.queuedOffline ? ' · Queued' : ''}
                   </Text>
                   <Text style={styles.setDetail}>
                     {item.weightKg} kg × {item.reps} reps
@@ -1249,6 +1282,10 @@ const styles = StyleSheet.create({
     color: COLORS.textPrimary,
     marginTop: 2,
   },
+  statusSlot: {
+    minHeight: 38,
+    justifyContent: 'center',
+  },
   hintBanner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1265,10 +1302,27 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    minHeight: 38,
     backgroundColor: COLORS.inset,
     borderRadius: RADII.sm,
     paddingHorizontal: 12,
     paddingVertical: 8,
+  },
+  syncToastPlaceholder: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minHeight: 38,
+    backgroundColor: COLORS.inset,
+    borderRadius: RADII.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  placeholderStatusText: {
+    flex: 1,
+    fontSize: 12,
+    color: COLORS.textMuted,
+    fontWeight: '600',
   },
   syncHint: {
     flex: 1,

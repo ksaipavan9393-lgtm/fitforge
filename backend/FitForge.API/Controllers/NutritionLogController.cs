@@ -96,4 +96,29 @@ public class NutritionLogController : ControllerBase
         var deleted = await _nutritionService.DeleteRecipeAsync(id);
         return deleted ? NoContent() : NotFound(new { error = "Recipe not found" });
     }
+
+    [HttpPost("scan-photo")]
+    [AllowAnonymous]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<ScanMealPhotoResponse>> ScanMealPhoto(
+        [FromBody] ScanMealPhotoRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (request == null)
+            return BadRequest(new { error = "Scan payload is required." });
+
+        if (!string.IsNullOrEmpty(request.ImageBase64) && request.ImageBase64.Length > 8 * 1024 * 1024)
+            return BadRequest(new { error = "Image payload exceeds 8 MB limit." });
+
+        if (!string.IsNullOrWhiteSpace(request.MimeType))
+        {
+            var mime = request.MimeType.Trim().ToLowerInvariant();
+            if (mime != "image/jpeg" && mime != "image/jpg" && mime != "image/png" && mime != "image/webp")
+                return BadRequest(new { error = "Unsupported image mimeType. Use image/jpeg, image/png, or image/webp." });
+        }
+
+        var result = await _nutritionService.ScanMealPhotoAsync(request, cancellationToken);
+        return Ok(result);
+    }
 }

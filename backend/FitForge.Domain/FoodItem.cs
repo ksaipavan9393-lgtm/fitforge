@@ -1,9 +1,13 @@
+using System.ComponentModel.DataAnnotations;
+
 namespace FitForge.Domain;
 
 public class FoodItem : AuditableEntity<int>
 {
     public string Name { get; set; } = string.Empty; // idli, rice, chicken breast, etc.
     public string? Description { get; set; }
+    [MaxLength(64)]
+    public string? Barcode { get; set; }
     public int CaloriesPer100g { get; set; }
     public int ProteinPer100g { get; set; } // in grams
     public int CarbsPer100g { get; set; } // in grams

@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using FitForge.Domain;
 using FitForge.Infrastructure;
 using Microsoft.EntityFrameworkCore;
@@ -17,23 +18,39 @@ public class FoodService : IFoodService
         _httpClientFactory = httpClientFactory;
     }
 
-    private static FoodItemDto ToDto(FoodItem f) => new()
+    private static FoodItemDto ToDto(FoodItem f) => ToDto(f, false, null);
+
+    private static FoodItemDto ToDto(FoodItem f, bool cached, string? brand)
     {
-        Id = f.Id,
-        Name = f.Name,
-        Description = f.Description ?? string.Empty,
-        CaloriesPer100g = f.CaloriesPer100g,
-        CarbsPer100g = f.CarbsPer100g,
-        ProteinPer100g = f.ProteinPer100g,
-        FatPer100g = f.FatPer100g,
-        Category = f.Category ?? string.Empty,
-        Origin = f.Origin ?? string.Empty,
-        IsVegetarian = f.IsVegetarian,
-        IsVegan = f.IsVegan,
-        ServingSizeDefault = f.ServingSizeDefault > 0 ? f.ServingSizeDefault : 100,
-        Source = f.CreatedByUserId.HasValue ? "custom" : "local",
-        IsExternal = false
-    };
+        var serving = f.ServingSizeDefault > 0 ? f.ServingSizeDefault : 100;
+        var scale = serving / 100.0;
+        return new FoodItemDto
+        {
+            Id = f.Id,
+            Name = f.Name,
+            Description = f.Description ?? string.Empty,
+            CaloriesPer100g = f.CaloriesPer100g,
+            CarbsPer100g = f.CarbsPer100g,
+            ProteinPer100g = f.ProteinPer100g,
+            FatPer100g = f.FatPer100g,
+            Category = f.Category ?? string.Empty,
+            Origin = f.Origin ?? string.Empty,
+            IsVegetarian = f.IsVegetarian,
+            IsVegan = f.IsVegan,
+            ServingSizeDefault = serving,
+            Barcode = f.Barcode,
+            Brand = brand ?? (!string.IsNullOrWhiteSpace(f.Origin) && f.Origin != "india" && f.Origin != "international" && f.Origin != "custom" ? f.Origin : null),
+            Cached = cached,
+            CaloriesPerServing = (int)Math.Round(f.CaloriesPer100g * scale),
+            ProteinPerServing = (int)Math.Round(f.ProteinPer100g * scale),
+            CarbsPerServing = (int)Math.Round(f.CarbsPer100g * scale),
+            FatPerServing = (int)Math.Round(f.FatPer100g * scale),
+            Source = !string.IsNullOrWhiteSpace(f.Barcode) && f.Origin != "custom"
+                ? "openfoodfacts"
+                : (f.CreatedByUserId.HasValue ? "custom" : "local"),
+            IsExternal = false
+        };
+    }
 
     public IEnumerable<FoodItemDto> GetAllFoods()
     {
@@ -229,6 +246,7 @@ public class FoodService : IFoodService
             Description = string.IsNullOrWhiteSpace(request.Description)
                 ? "Custom user food / ingredient"
                 : request.Description.Trim(),
+            Barcode = string.IsNullOrWhiteSpace(request.Barcode) ? null : request.Barcode.Trim(),
             CaloriesPer100g = request.CaloriesPer100g,
             ProteinPer100g = request.ProteinPer100g,
             CarbsPer100g = request.CarbsPer100g,
@@ -245,5 +263,97 @@ public class FoodService : IFoodService
         await _context.SaveChangesAsync();
 
         return ToDto(item);
+    }
+
+    public async Task<FoodItemDto?> LookupBarcodeAsync(string barcode, CancellationToken cancellationToken = default)
+    {
+        var normalized = (barcode ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(normalized))
+            return null;
+
+        var cached = await _context.FoodItems
+            .AsNoTracking()
+            .FirstOrDefaultAsync(f => f.Barcode == normalized, cancellationToken);
+
+        if (cached != null)
+            return ToDto(cached, true, null);
+
+        if (_httpClientFactory == null)
+            return null;
+
+        try
+        {
+            var client = _httpClientFactory.CreateClient("OpenFoodFacts");
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(6));
+
+            var url = $"api/v2/product/{Uri.EscapeDataString(normalized)}.json";
+            using var response = await client.GetAsync(url, timeoutCts.Token);
+            if (!response.IsSuccessStatusCode)
+                return null;
+
+            await using var stream = await response.Content.ReadAsStreamAsync(timeoutCts.Token);
+            using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: timeoutCts.Token);
+
+            var status = doc.RootElement.TryGetProperty("status", out var statusEl) && statusEl.TryGetInt32(out var s) ? s : 0;
+            if (status != 1 || !doc.RootElement.TryGetProperty("product", out var prod) || prod.ValueKind != JsonValueKind.Object)
+                return null;
+
+            var name = prod.TryGetProperty("product_name", out var nameEl)
+                ? nameEl.GetString()?.Trim()
+                : null;
+            if (string.IsNullOrWhiteSpace(name))
+                return null;
+
+            var brand = prod.TryGetProperty("brands", out var brandEl)
+                ? brandEl.GetString()?.Split(',')[0]?.Trim()
+                : null;
+
+            var nutriments = prod.TryGetProperty("nutriments", out var nutrEl) && nutrEl.ValueKind == JsonValueKind.Object
+                ? nutrEl
+                : default;
+
+            var kcal = nutriments.ValueKind == JsonValueKind.Object ? ReadNutriment(nutriments, "energy-kcal_100g") : 0;
+            var protein = nutriments.ValueKind == JsonValueKind.Object ? ReadNutriment(nutriments, "proteins_100g") : 0;
+            var carbs = nutriments.ValueKind == JsonValueKind.Object ? ReadNutriment(nutriments, "carbohydrates_100g") : 0;
+            var fat = nutriments.ValueKind == JsonValueKind.Object ? ReadNutriment(nutriments, "fat_100g") : 0;
+
+            var servingQty = prod.TryGetProperty("serving_quantity", out var sqEl) && sqEl.TryGetDouble(out var parsedQty) && parsedQty > 0
+                ? parsedQty
+                : 0;
+            if (servingQty <= 0 && prod.TryGetProperty("serving_size", out var ssEl))
+            {
+                var match = Regex.Match(ssEl.GetString() ?? string.Empty, @"(\d+(?:\.\d+)?)");
+                if (match.Success && double.TryParse(match.Groups[1].Value, out var gVal) && gVal > 0)
+                    servingQty = gVal;
+            }
+            var servingDefault = servingQty > 0 ? Math.Clamp(servingQty, 1, 2000) : 100;
+
+            var item = new FoodItem
+            {
+                Name = string.IsNullOrWhiteSpace(brand) ? name : $"{name} ({brand})",
+                Description = $"Barcode {normalized} via Open Food Facts",
+                Barcode = normalized,
+                CaloriesPer100g = (int)Math.Round(Math.Clamp(kcal, 0, 1200)),
+                ProteinPer100g = (int)Math.Round(Math.Clamp(protein, 0, 100)),
+                CarbsPer100g = (int)Math.Round(Math.Clamp(carbs, 0, 100)),
+                FatPer100g = (int)Math.Round(Math.Clamp(fat, 0, 100)),
+                Category = "openfoodfacts",
+                Origin = string.IsNullOrWhiteSpace(brand) ? "international" : brand,
+                IsVegetarian = true,
+                IsVegan = false,
+                ServingSizeDefault = servingDefault,
+                CreatedByUserId = null
+            };
+
+            _context.FoodItems.Add(item);
+            await _context.SaveChangesAsync(cancellationToken);
+
+            return ToDto(item, cached: false, brand: brand);
+        }
+        catch
+        {
+            return null;
+        }
     }
 }

@@ -1,5 +1,7 @@
 using System.Security.Claims;
 using System.Text.Json;
+using System.Text.RegularExpressions;
+using FitForge.Application.AI;
 using FitForge.Application.Common;
 using FitForge.Domain;
 using FitForge.Infrastructure;
@@ -12,15 +14,18 @@ public class NutritionService : FoodService, INutritionService
 {
     private readonly FitForgeDbContext _context;
     private readonly IHttpContextAccessor _httpContextAccessor;
+    private readonly IAIClient? _aiClient;
 
     public NutritionService(
         FitForgeDbContext context,
         IHttpContextAccessor httpContextAccessor,
-        IHttpClientFactory? httpClientFactory = null)
+        IHttpClientFactory? httpClientFactory = null,
+        IAIClient? aiClient = null)
         : base(context, httpClientFactory)
     {
         _context = context;
         _httpContextAccessor = httpContextAccessor;
+        _aiClient = aiClient;
     }
 
     private int GetAuthenticatedUserId()
@@ -511,5 +516,227 @@ public class NutritionService : FoodService, INutritionService
         _context.FoodItems.Add(food);
         await _context.SaveChangesAsync();
         return food;
+    }
+
+    public async Task<ScanMealPhotoResponse> ScanMealPhotoAsync(
+        ScanMealPhotoRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var mealType = string.IsNullOrWhiteSpace(request.MealType) ? "Lunch" : request.MealType.Trim();
+        var mimeType = string.IsNullOrWhiteSpace(request.MimeType) ? "image/jpeg" : request.MimeType.Trim();
+
+        var catalogFoods = await _context.FoodItems
+            .AsNoTracking()
+            .Where(f => f.CreatedByUserId == null)
+            .ToListAsync(cancellationToken);
+
+        var eligibleFoods = catalogFoods
+            .Where(f => !IsStandaloneCurd(f.Name))
+            .ToList();
+
+        if (!string.IsNullOrWhiteSpace(request.ImageBase64) && _aiClient != null)
+        {
+            var cleanBase64 = request.ImageBase64.Trim();
+            var commaIdx = cleanBase64.IndexOf(',');
+            if (cleanBase64.StartsWith("data:", StringComparison.OrdinalIgnoreCase) && commaIdx > 0)
+            {
+                cleanBase64 = cleanBase64[(commaIdx + 1)..];
+            }
+
+            var rawAi = await _aiClient.TryAnalyzeMealImageAsync(
+                cleanBase64,
+                mimeType,
+                mealType,
+                request.HintText,
+                cancellationToken);
+
+            var parsedItems = TryParseVisionMealItems(rawAi, eligibleFoods);
+            if (parsedItems.Count > 0)
+            {
+                return new ScanMealPhotoResponse
+                {
+                    Source = "vision",
+                    MealType = mealType,
+                    Items = parsedItems
+                };
+            }
+        }
+
+        var fallbackItems = BuildCatalogFallbackItems(eligibleFoods, mealType, request.HintText);
+        return new ScanMealPhotoResponse
+        {
+            Source = "catalog-fallback",
+            MealType = mealType,
+            Items = fallbackItems
+        };
+    }
+
+    private static bool IsStandaloneCurd(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return false;
+        var lower = name.Trim().ToLowerInvariant();
+        return lower == "curd" ||
+               lower == "plain curd" ||
+               lower == "dahi" ||
+               lower == "curd (dahi)" ||
+               lower.StartsWith("curd ") ||
+               lower.StartsWith("plain curd");
+    }
+
+    private static List<ScannedMealItemDto> TryParseVisionMealItems(string? rawJsonText, List<FoodItem> catalog)
+    {
+        var results = new List<ScannedMealItemDto>();
+        if (string.IsNullOrWhiteSpace(rawJsonText))
+            return results;
+
+        try
+        {
+            var match = Regex.Match(rawJsonText, @"\[[\s\S]*\]");
+            var jsonPayload = match.Success ? match.Value : rawJsonText;
+            using var doc = JsonDocument.Parse(jsonPayload);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array)
+                return results;
+
+            foreach (var el in doc.RootElement.EnumerateArray())
+            {
+                if (el.ValueKind != JsonValueKind.Object) continue;
+                var name = el.TryGetProperty("name", out var nEl) ? nEl.GetString()?.Trim() : null;
+                if (string.IsNullOrWhiteSpace(name) || IsStandaloneCurd(name)) continue;
+
+                var grams = el.TryGetProperty("grams", out var gEl) && gEl.TryGetDouble(out var gVal) && gVal > 0
+                    ? Math.Clamp(gVal, 5, 2000)
+                    : 100;
+                var cal = el.TryGetProperty("calories", out var cEl) && cEl.TryGetDouble(out var cVal) ? cVal : 0;
+                var pro = el.TryGetProperty("protein", out var pEl) && pEl.TryGetDouble(out var pVal) ? pVal : 0;
+                var carb = el.TryGetProperty("carbs", out var cbEl) && cbEl.TryGetDouble(out var cbVal) ? cbVal : 0;
+                var fat = el.TryGetProperty("fat", out var fEl) && fEl.TryGetDouble(out var fVal) ? fVal : 0;
+                var conf = el.TryGetProperty("confidence", out var cfEl) && cfEl.TryGetDouble(out var cfVal)
+                    ? Math.Clamp(cfVal, 0.1, 1.0)
+                    : 0.85;
+                var portionLabel = el.TryGetProperty("portionLabel", out var plEl) && !string.IsNullOrWhiteSpace(plEl.GetString())
+                    ? plEl.GetString()!.Trim()
+                    : $"{Math.Round(grams)} g";
+
+                var catalogMatch = catalog.FirstOrDefault(f =>
+                    f.Name.Equals(name, StringComparison.OrdinalIgnoreCase) ||
+                    f.Name.Contains(name, StringComparison.OrdinalIgnoreCase));
+
+                var scale = 100.0 / grams;
+                results.Add(new ScannedMealItemDto
+                {
+                    FoodItemId = catalogMatch?.Id,
+                    Name = catalogMatch?.Name ?? name,
+                    PortionLabel = portionLabel,
+                    Grams = Math.Round(grams, 1),
+                    Calories = (int)Math.Round(Math.Clamp(cal, 0, 3000)),
+                    Protein = (int)Math.Round(Math.Clamp(pro, 0, 300)),
+                    Carbs = (int)Math.Round(Math.Clamp(carb, 0, 400)),
+                    Fat = (int)Math.Round(Math.Clamp(fat, 0, 200)),
+                    CaloriesPer100g = catalogMatch?.CaloriesPer100g ?? (int)Math.Round(Math.Clamp(cal * scale, 0, 1200)),
+                    ProteinPer100g = catalogMatch?.ProteinPer100g ?? (int)Math.Round(Math.Clamp(pro * scale, 0, 100)),
+                    CarbsPer100g = catalogMatch?.CarbsPer100g ?? (int)Math.Round(Math.Clamp(carb * scale, 0, 100)),
+                    FatPer100g = catalogMatch?.FatPer100g ?? (int)Math.Round(Math.Clamp(fat * scale, 0, 100)),
+                    Confidence = Math.Round(conf, 2)
+                });
+                if (results.Count >= 6) break;
+            }
+        }
+        catch
+        {
+            return new List<ScannedMealItemDto>();
+        }
+
+        return results;
+    }
+
+    private static List<ScannedMealItemDto> BuildCatalogFallbackItems(
+        List<FoodItem> eligibleFoods,
+        string mealType,
+        string? hintText)
+    {
+        var results = new List<ScannedMealItemDto>();
+        if (eligibleFoods.Count == 0)
+            return results;
+
+        var preferredSeeds = !string.IsNullOrWhiteSpace(hintText)
+            ? hintText.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            : mealType.ToLowerInvariant() switch
+            {
+                "breakfast" => new[] { "Idli", "Whole Egg", "Oats", "Banana" },
+                "snacks" => new[] { "Roasted Chana", "Banana", "Peanut" },
+                _ => new[] { "Roti", "Dal", "Paneer", "Chicken Breast" }
+            };
+
+        var usedIds = new HashSet<int>();
+        foreach (var seed in preferredSeeds)
+        {
+            var match = eligibleFoods.FirstOrDefault(f =>
+                !usedIds.Contains(f.Id) &&
+                f.Name.Contains(seed, StringComparison.OrdinalIgnoreCase));
+            if (match != null)
+            {
+                usedIds.Add(match.Id);
+                results.Add(ToScannedItem(match, 0.82));
+                if (results.Count >= 3) break;
+            }
+        }
+
+        foreach (var fallbackFood in eligibleFoods)
+        {
+            if (results.Count >= 3) break;
+            if (!usedIds.Contains(fallbackFood.Id))
+            {
+                usedIds.Add(fallbackFood.Id);
+                results.Add(ToScannedItem(fallbackFood, 0.72));
+            }
+        }
+
+        return results;
+    }
+
+    private static ScannedMealItemDto ToScannedItem(FoodItem food, double confidence)
+    {
+        var lower = food.Name.ToLowerInvariant();
+        string portionLabel;
+        double grams;
+
+        if (lower.Contains("roti") || lower.Contains("chapati"))
+        {
+            portionLabel = "1 roti (35g)";
+            grams = 35;
+        }
+        else if (lower.Contains("egg"))
+        {
+            portionLabel = "1 whole egg (50g)";
+            grams = 50;
+        }
+        else if (lower.Contains("dal") || lower.Contains("sabzi") || lower.Contains("rajma") || lower.Contains("chole") || lower.Contains("rice"))
+        {
+            portionLabel = "1 katori (150g)";
+            grams = 150;
+        }
+        else
+        {
+            grams = food.ServingSizeDefault > 0 ? food.ServingSizeDefault : 100;
+            portionLabel = Math.Abs(grams - 100) < 0.1 ? "100 g" : $"{Math.Round(grams)} g";
+        }
+
+        var factor = grams / 100.0;
+        return new ScannedMealItemDto
+        {
+            FoodItemId = food.Id,
+            Name = food.Name,
+            PortionLabel = portionLabel,
+            Grams = grams,
+            Calories = (int)Math.Round(food.CaloriesPer100g * factor),
+            Protein = (int)Math.Round(food.ProteinPer100g * factor),
+            Carbs = (int)Math.Round(food.CarbsPer100g * factor),
+            Fat = (int)Math.Round(food.FatPer100g * factor),
+            CaloriesPer100g = food.CaloriesPer100g,
+            ProteinPer100g = food.ProteinPer100g,
+            CarbsPer100g = food.CarbsPer100g,
+            FatPer100g = food.FatPer100g,
+            Confidence = confidence
+        };
     }
 }

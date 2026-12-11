@@ -14,6 +14,12 @@
     "plugins": [
       "expo-secure-store",
       "expo-sqlite",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow FitForge to scan food barcodes and photograph meals."
+        }
+      ],
       "expo-image-picker",
       "expo-notifications",
       "expo-status-bar"

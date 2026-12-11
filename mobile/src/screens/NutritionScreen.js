@@ -29,6 +29,7 @@ import {
 import { NutritionSkeleton } from '../components/SkeletonLoader';
 import RecipeBuilderModal from '../components/RecipeBuilderModal';
 import CustomFoodModal from '../components/CustomFoodModal';
+import FoodScannerModal from '../components/FoodScannerModal';
 import { useFitForgeStore } from '../store/onboardingStore';
 import { calculateNutritionPlan } from '../utils/nutritionCalc';
 import {
@@ -83,6 +84,8 @@ export default function NutritionScreen() {
   });
   const [recipeModalOpen, setRecipeModalOpen] = useState(false);
   const [customFoodModalOpen, setCustomFoodModalOpen] = useState(false);
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [scannerMode, setScannerMode] = useState('barcode');
 
   const profile = useFitForgeStore((s) => s.profile);
   const draft = useFitForgeStore((s) => s.draft);
@@ -555,14 +558,41 @@ export default function NutritionScreen() {
                 </View>
               </FloatingCard>
 
-              <NeuInput
-                variant="navy"
-                value={search}
-                onChangeText={setSearch}
-                placeholder="Search all foods, chicken, dal, oil, masala..."
-                leftElement={<Ionicons name="search" size={18} color={COLORS.amber} />}
-                accessibilityLabel="Search foods"
-              />
+                <View style={styles.actionBtnRow}>
+                  <Pressable
+                    onPress={() => {
+                      setScannerMode('barcode');
+                      setScannerOpen(true);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Scan Barcode"
+                    style={[styles.secondaryActionChip, FLOATING_BORDER]}
+                  >
+                    <Ionicons name="barcode-outline" size={16} color={COLORS.coral} />
+                    <Text style={styles.actionChipText}>Scan Barcode</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => {
+                      setScannerMode('photo');
+                      setScannerOpen(true);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Snap Meal"
+                    style={[styles.secondaryActionChip, FLOATING_BORDER]}
+                  >
+                    <Ionicons name="camera-outline" size={16} color={COLORS.coral} />
+                    <Text style={styles.actionChipText}>Snap Meal</Text>
+                  </Pressable>
+                </View>
+
+                <NeuInput
+                  variant="navy"
+                  value={search}
+                  onChangeText={setSearch}
+                  placeholder="Search all foods, chicken, dal, oil, masala..."
+                  leftElement={<Ionicons name="search" size={18} color={COLORS.amber} />}
+                  accessibilityLabel="Search foods"
+                />
 
               <ScrollView
                 horizontal
@@ -718,6 +748,18 @@ export default function NutritionScreen() {
           onSaved={() => {
             queryClient.invalidateQueries({ queryKey: ['foods'] });
           }}
+        />
+
+        <FoodScannerModal
+          visible={scannerOpen}
+          initialMode={scannerMode}
+          defaultMeal={activeMeal}
+          onClose={() => setScannerOpen(false)}
+          onLogged={() => {
+            queryClient.invalidateQueries({ queryKey: ['nutritionLogs', today] });
+            queryClient.invalidateQueries({ queryKey: ['foods'] });
+          }}
+          onOfflineLog={(foodItem) => logFoodItem(foodItem)}
         />
       </KeyboardAvoidingView>
     </SafeAreaView>

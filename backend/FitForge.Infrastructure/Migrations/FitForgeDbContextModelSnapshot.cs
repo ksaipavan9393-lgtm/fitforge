@@ -323,6 +323,10 @@ namespace FitForge.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("Barcode")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
                     b.Property<int>("CaloriesPer100g")
                         .HasColumnType("INTEGER");
 
@@ -367,6 +371,8 @@ namespace FitForge.Infrastructure.Migrations
                         .HasColumnType("REAL");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("Barcode");
 
                     b.ToTable("FoodItems");
                 });
