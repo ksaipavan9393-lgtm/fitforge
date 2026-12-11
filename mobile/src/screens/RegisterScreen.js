@@ -82,6 +82,7 @@ export default function RegisterScreen({ navigation }) {
             { paddingBottom: Math.max(insets.bottom + 32, 40) },
           ]}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.topBar}>
@@ -179,6 +180,9 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     padding: 20,
     justifyContent: 'center',
+    width: '100%',
+    maxWidth: 1440,
+    alignSelf: 'center',
   },
   topBar: {
     alignSelf: 'flex-start',

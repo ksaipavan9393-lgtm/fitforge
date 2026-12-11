@@ -523,7 +523,7 @@ export default function WorkoutsScreen({
           keyExtractor={(item) => item.id}
           contentContainerStyle={[
             styles.activeListContent,
-            { paddingBottom: Math.max(insets.bottom + 128, 140) },
+            { paddingBottom: Math.max(insets.bottom + 156, 168) },
           ]}
           ListHeaderComponent={
             <View style={styles.activeHeaderGap}>
@@ -895,7 +895,7 @@ export default function WorkoutsScreen({
             showsVerticalScrollIndicator={false}
             contentContainerStyle={[
               styles.catalogContent,
-              { paddingBottom: Math.max(insets.bottom + 128, 140) },
+              { paddingBottom: Math.max(insets.bottom + 156, 168) },
             ]}
             renderItem={({ item, index }) => {
               const badge = BADGE_LETTERS[index % BADGE_LETTERS.length];
@@ -1150,7 +1150,10 @@ const styles = StyleSheet.create({
   },
   catalogContent: {
     gap: 10,
-    paddingBottom: 140,
+    paddingBottom: 168,
+    width: '100%',
+    maxWidth: 1440,
+    alignSelf: 'center',
   },
   exerciseCard: {
     padding: 14,
@@ -1256,7 +1259,10 @@ const styles = StyleSheet.create({
   },
   activeListContent: {
     padding: SCREEN_PAD,
-    paddingBottom: 140,
+    paddingBottom: 168,
+    width: '100%',
+    maxWidth: 1440,
+    alignSelf: 'center',
   },
   activeHeaderGap: {
     gap: SECTION_GAP,

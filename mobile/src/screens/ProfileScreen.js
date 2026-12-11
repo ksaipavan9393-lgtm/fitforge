@@ -353,6 +353,9 @@ const styles = StyleSheet.create({
     padding: SCREEN_PAD,
     paddingBottom: 40,
     gap: SECTION_GAP,
+    width: '100%',
+    maxWidth: 1440,
+    alignSelf: 'center',
   },
   topHeader: {
     flexDirection: 'row',
@@ -577,7 +580,7 @@ const styles = StyleSheet.create({
   },
   modalWrap: {
     width: '100%',
-    maxWidth: 420,
+    maxWidth: 520,
     alignSelf: 'center',
   },
   deleteModalCard: {

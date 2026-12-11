@@ -50,6 +50,7 @@ function MetricStepperRow({ label, unit, value, min, max, step = 1, onChange }) 
       <View style={styles.stepperRow}>
         <NeuCircleButton
           label="-"
+          delayPressIn={60}
           onPress={() => adjust(-step)}
           accessibilityLabel={`Decrease ${label}`}
         />
@@ -63,6 +64,7 @@ function MetricStepperRow({ label, unit, value, min, max, step = 1, onChange }) 
         />
         <NeuCircleButton
           label="+"
+          delayPressIn={60}
           onPress={() => adjust(step)}
           accessibilityLabel={`Increase ${label}`}
         />
@@ -205,6 +207,9 @@ const styles = StyleSheet.create({
     padding: 20,
     paddingBottom: 32,
     gap: 12,
+    width: '100%',
+    maxWidth: 1440,
+    alignSelf: 'center',
   },
   genderCard: {
     gap: 10,
@@ -242,7 +247,8 @@ const styles = StyleSheet.create({
     color: COLORS.textOnNavy,
   },
   metricCard: {
-    gap: 10,
+    gap: 12,
+    paddingVertical: 18,
   },
   metricTop: {
     flexDirection: 'row',
@@ -262,7 +268,8 @@ const styles = StyleSheet.create({
   stepperRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 14,
+    marginVertical: 8,
   },
   numericInputBox: {
     flex: 1,

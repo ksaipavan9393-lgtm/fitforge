@@ -29,7 +29,14 @@ import { HomeSkeleton } from '../components/SkeletonLoader';
 import { useFitForgeStore } from '../store/onboardingStore';
 import { calculateNutritionPlan } from '../utils/nutritionCalc';
 import { getLocalDateKey, getLocalDayShortName } from '../utils/dateUtils';
-import { getDailySteps, saveDailySteps } from '../utils/storage';
+import {
+  getDailySteps,
+  getDailyWater,
+  getDailyWaterPending,
+  saveDailySteps,
+  saveDailyWater,
+  saveDailyWaterPending,
+} from '../utils/storage';
 import {
   COLORS,
   FLOATING_BORDER,
@@ -128,6 +135,31 @@ export default function HomeScreen({ navigation }) {
       try {
         const res = await apiFetch(`/nutrition/water?date=${today}`);
         if (typeof res?.totalMl === 'number') {
+          const [cachedWater, pendingSync] = await Promise.all([
+            getDailyWater(today),
+            getDailyWaterPending(today),
+          ]);
+          if (pendingSync && cachedWater !== res.totalMl) {
+            const delta = cachedWater - res.totalMl;
+            try {
+              const reconciled = await apiFetch('/nutrition/water', {
+                method: 'POST',
+                body: JSON.stringify({ amountMl: delta, date: today }),
+              });
+              const finalMl = typeof reconciled?.totalMl === 'number' ? reconciled.totalMl : cachedWater;
+              await saveDailyWaterPending(false, today);
+              await setWaterMl(finalMl);
+              return { totalMl: finalMl };
+            } catch {
+              await setWaterMl(cachedWater);
+              return { totalMl: cachedWater };
+            }
+          }
+          if (!pendingSync && res.totalMl === 0 && cachedWater > 0) {
+            await setWaterMl(cachedWater);
+            return { totalMl: cachedWater };
+          }
+          await saveDailyWaterPending(false, today);
           await setWaterMl(res.totalMl);
         }
         return res;
@@ -313,9 +345,21 @@ export default function HomeScreen({ navigation }) {
     );
   }, [loggedFoods]);
 
+  useEffect(() => {
+    getDailyWater(today).then((cached) => {
+      if (cached > 0) {
+        setWaterMl(cached);
+      }
+    });
+  }, [today, setWaterMl]);
+
   const totalCalories = serverFoodLogs ? serverFoodLogs.totalCalories : localTotals.calories;
   const totalProtein = serverFoodLogs ? serverFoodLogs.totalProtein : localTotals.protein;
-  const displayWaterMl = typeof serverWater?.totalMl === 'number' ? serverWater.totalMl : waterMl;
+  const displayWaterMl = waterMl > 0
+    ? waterMl
+    : typeof serverWater?.totalMl === 'number'
+      ? serverWater.totalMl
+      : 0;
   const displaySteps = typeof serverSteps?.steps === 'number'
     ? Math.max(serverSteps.steps, localSteps)
     : localSteps;
@@ -330,18 +374,23 @@ export default function HomeScreen({ navigation }) {
     if (waterMutating) return;
     setWaterMutating(true);
     try {
-      await addWater(deltaMl);
+      const nextLocal = Math.max(0, displayWaterMl + deltaMl);
+      await saveDailyWater(nextLocal, today);
+      await saveDailyWaterPending(true, today);
+      await setWaterMl(nextLocal);
+      queryClient.setQueryData(['waterLogs', today], { totalMl: nextLocal });
       try {
         const updated = await apiFetch('/nutrition/water', {
           method: 'POST',
           body: JSON.stringify({ amountMl: deltaMl, date: today }),
         });
         if (typeof updated?.totalMl === 'number') {
+          await saveDailyWaterPending(false, today);
           await setWaterMl(updated.totalMl);
           queryClient.setQueryData(['waterLogs', today], updated);
         }
       } catch {
-        // Guest/offline keeps local state.
+        // Guest/offline keeps AsyncStorage water total and pending flag until synced.
       }
     } finally {
       setWaterMutating(false);
@@ -398,7 +447,7 @@ export default function HomeScreen({ navigation }) {
       <ScrollView
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingBottom: Math.max(insets.bottom + 128, 140) },
+          { paddingBottom: Math.max(insets.bottom + 156, 168) },
         ]}
         showsVerticalScrollIndicator={false}
       >
@@ -733,8 +782,11 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     padding: SCREEN_PAD,
-    paddingBottom: 140,
+    paddingBottom: 168,
     gap: SECTION_GAP,
+    width: '100%',
+    maxWidth: 1440,
+    alignSelf: 'center',
   },
   topBar: {
     flexDirection: 'row',
@@ -930,7 +982,7 @@ const styles = StyleSheet.create({
   },
   modalSheetWrap: {
     width: '100%',
-    maxWidth: 420,
+    maxWidth: 520,
     alignSelf: 'center',
   },
   modalCard: {

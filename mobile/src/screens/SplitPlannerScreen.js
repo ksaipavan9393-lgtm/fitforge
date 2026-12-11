@@ -284,8 +284,9 @@ export default function SplitPlannerScreen({
       <ScrollView
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingBottom: Math.max(insets.bottom + 128, 140) },
+          { paddingBottom: Math.max(insets.bottom + 168, 180) },
         ]}
+        keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
         {!embedded ? (
@@ -363,7 +364,12 @@ export default function SplitPlannerScreen({
           </View>
         </View>
 
-        <View style={styles.daysRow}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={styles.daysRow}
+        >
           {WEEK_DAYS.map((day) => {
             const dayData = (activeSplit?.days || []).find((d) => d.dayName === day);
             const active = selectedDay === day;
@@ -395,7 +401,7 @@ export default function SplitPlannerScreen({
               </Pressable>
             );
           })}
-        </View>
+        </ScrollView>
 
         {isLoading ? (
           <WorkoutListSkeleton />
@@ -439,18 +445,33 @@ export default function SplitPlannerScreen({
                       </View>
                     </View>
                   ))}
-
-                  <GradientPillButton
-                    title="Start Day Workout"
-                    onPress={handleStartDayWorkout}
-                    style={{ marginTop: 8 }}
-                  />
                 </>
               )}
             </NeuCard>
           </FadeSlideSection>
         )}
       </ScrollView>
+
+      {!isLoading && !(activeDayObj?.isRestDay || (activeDayObj?.exercises || []).length === 0) ? (
+        <View
+          pointerEvents="box-none"
+          style={[
+            styles.stickyFooterWrap,
+            {
+              bottom: embedded
+                ? Math.max(insets.bottom + 94, 102)
+                : Math.max(insets.bottom + 14, 20),
+            },
+          ]}
+        >
+          <View style={styles.stickyFooterInner}>
+            <GradientPillButton
+              title="Start Day Workout"
+              onPress={handleStartDayWorkout}
+            />
+          </View>
+        </View>
+      ) : null}
 
       <Modal
         visible={builderOpen}
@@ -605,8 +626,21 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     padding: 16,
-    paddingBottom: 140,
+    paddingBottom: 180,
     gap: 14,
+    width: '100%',
+    maxWidth: 1440,
+    alignSelf: 'center',
+  },
+  stickyFooterWrap: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    alignItems: 'center',
+  },
+  stickyFooterInner: {
+    width: '100%',
+    maxWidth: 1440,
   },
   splitBtnRow: {
     flexDirection: 'row',
@@ -659,28 +693,33 @@ const styles = StyleSheet.create({
   },
   daysRow: {
     flexDirection: 'row',
-    gap: 6,
+    gap: 8,
+    paddingVertical: 2,
   },
   dayChip: {
-    flex: 1,
+    minWidth: 54,
+    minHeight: 54,
     borderRadius: RADII.md,
     overflow: 'hidden',
-    minHeight: 54,
   },
   dayChipInactive: {
     backgroundColor: COLORS.surface,
   },
   dayChipGrad: {
-    flex: 1,
+    minWidth: 54,
+    minHeight: 54,
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 8,
+    paddingHorizontal: 10,
   },
   dayChipInner: {
-    flex: 1,
+    minWidth: 54,
+    minHeight: 54,
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 8,
+    paddingHorizontal: 10,
   },
   dayText: {
     fontSize: 12,

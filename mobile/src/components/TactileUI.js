@@ -316,6 +316,7 @@ export function NeuCircleButton({
   variant = 'light',
   size = 48,
   disabled = false,
+  delayPressIn = 0,
   accessibilityLabel,
   style,
 }) {
@@ -333,6 +334,7 @@ export function NeuCircleButton({
           onPress={onPress}
           onPressIn={onPressIn}
           onPressOut={onPressOut}
+          delayPressIn={delayPressIn}
           disabled={disabled}
           hitSlop={hitSlop}
           accessibilityRole="button"
@@ -371,6 +373,7 @@ export function NeuCircleButton({
         onPress={onPress}
         onPressIn={onPressIn}
         onPressOut={onPressOut}
+        delayPressIn={delayPressIn}
         disabled={disabled}
         hitSlop={hitSlop}
         accessibilityRole="button"
@@ -457,21 +460,25 @@ export function NeuToggle({ value, onValueChange, accessibilityLabel }) {
         accessibilityRole="switch"
         accessibilityState={{ checked: !!value }}
         accessibilityLabel={accessibilityLabel}
-        style={[
-          styles.toggleTrack,
-          value ? styles.toggleTrackOn : styles.toggleTrackOff,
-        ]}
+        style={styles.toggleHitArea}
       >
-        {value ? (
-          <LinearGradient
-            colors={COLORS.gradient}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={[styles.toggleThumb, styles.toggleThumbOn]}
-          />
-        ) : (
-          <View style={[styles.toggleThumb, styles.toggleThumbOff, NEU_SHADOW_SM]} />
-        )}
+        <View
+          style={[
+            styles.toggleTrack,
+            value ? styles.toggleTrackOn : styles.toggleTrackOff,
+          ]}
+        >
+          {value ? (
+            <LinearGradient
+              colors={COLORS.gradient}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={[styles.toggleThumb, styles.toggleThumbOn]}
+            />
+          ) : (
+            <View style={[styles.toggleThumb, styles.toggleThumbOff, NEU_SHADOW_SM]} />
+          )}
+        </View>
       </Pressable>
     </Animated.View>
   );
@@ -707,6 +714,12 @@ const styles = StyleSheet.create({
   inputFieldMultiline: {
     minHeight: 72,
     textAlignVertical: 'top',
+  },
+  toggleHitArea: {
+    minWidth: 56,
+    minHeight: 48,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   toggleTrack: {
     width: 54,

@@ -271,7 +271,7 @@ export default function ProgressScreen({ navigation, embedded = false }) {
       <ScrollView
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingBottom: Math.max(insets.bottom + 128, 140) },
+          { paddingBottom: Math.max(insets.bottom + 156, 168) },
         ]}
         showsVerticalScrollIndicator={false}
       >
@@ -706,8 +706,11 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     padding: SCREEN_PAD,
-    paddingBottom: 140,
+    paddingBottom: 168,
     gap: 14,
+    width: '100%',
+    maxWidth: 1440,
+    alignSelf: 'center',
   },
   embeddedActions: {
     flexDirection: 'row',

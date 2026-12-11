@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -161,6 +162,7 @@ export default function FoodScannerModal({
   }, [barcodeProduct, portionMultiplier, customBarcodeGrams]);
 
   const handleLookupBarcode = async (rawCode) => {
+    Keyboard.dismiss();
     const code = (rawCode !== undefined ? String(rawCode) : barcodeInput).trim();
     if (lookingUp) return;
     setBarcodeError('');
@@ -298,6 +300,7 @@ export default function FoodScannerModal({
   };
 
   const analyzePhotoPayload = async (imageBase64, mimeType) => {
+    Keyboard.dismiss();
     setAnalyzingPhoto(true);
     setPhotoError('');
     try {
@@ -328,6 +331,11 @@ export default function FoodScannerModal({
     } finally {
       setAnalyzingPhoto(false);
     }
+  };
+
+  const handleAnalyzeMeal = () => {
+    Keyboard.dismiss();
+    return analyzePhotoPayload(null, 'image/jpeg');
   };
 
   const handleCapturePhoto = async () => {
@@ -488,9 +496,10 @@ export default function FoodScannerModal({
           <ScrollView
             contentContainerStyle={[
               styles.scrollContent,
-              { paddingBottom: Math.max(insets.bottom + 32, 40) },
+              { paddingBottom: Math.max(insets.bottom + 40, 48) },
             ]}
             keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
             showsVerticalScrollIndicator={false}
           >
             <View style={styles.headerRow}>
@@ -545,11 +554,7 @@ export default function FoodScannerModal({
 
             <FloatingCard style={styles.mealCard}>
               <Text style={styles.sectionLabel}>Target Meal</Text>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.pillRow}
-              >
+              <View style={styles.pillWrapRow}>
                 {MEALS.map((meal) => {
                   const selected = mealName === meal;
                   return (
@@ -564,13 +569,21 @@ export default function FoodScannerModal({
                         selected ? styles.pillBtnNavy : [styles.pillBtnLight, FLOATING_BORDER],
                       ]}
                     >
-                      <Text style={selected ? styles.pillTextDark : styles.pillTextLight}>
+                      <Text
+                        style={[
+                          selected ? styles.pillTextDark : styles.pillTextLight,
+                          styles.pillLabelWrap,
+                        ]}
+                        numberOfLines={2}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.85}
+                      >
                         {meal}
                       </Text>
                     </Pressable>
                   );
                 })}
-              </ScrollView>
+              </View>
             </FloatingCard>
 
             {mode === 'barcode' ? (
@@ -653,11 +666,7 @@ export default function FoodScannerModal({
                     </View>
 
                     <Text style={styles.navySubLabel}>Portion Multiplier</Text>
-                    <ScrollView
-                      horizontal
-                      showsHorizontalScrollIndicator={false}
-                      contentContainerStyle={styles.pillRow}
-                    >
+                    <View style={styles.pillWrapRow}>
                       {BARCODE_MULTIPLIERS.map((opt) => {
                         const selected = !customBarcodeGrams.trim() && portionMultiplier === opt.key;
                         return (
@@ -675,11 +684,18 @@ export default function FoodScannerModal({
                               selected ? styles.pillBtnCoral : styles.pillBtnDarkSurface,
                             ]}
                           >
-                            <Text style={styles.pillTextDark}>{opt.label}</Text>
+                            <Text
+                              style={[styles.pillTextDark, styles.pillLabelWrap]}
+                              numberOfLines={2}
+                              adjustsFontSizeToFit
+                              minimumFontScale={0.85}
+                            >
+                              {opt.label}
+                            </Text>
                           </Pressable>
                         );
                       })}
-                    </ScrollView>
+                    </View>
 
                     <NeuInput
                       variant="navy"
@@ -809,7 +825,7 @@ export default function FoodScannerModal({
 
                   <GradientPillButton
                     title="Analyze Meal"
-                    onPress={() => analyzePhotoPayload(null, 'image/jpeg')}
+                    onPress={handleAnalyzeMeal}
                     loading={analyzingPhoto}
                     loadingLabel="Analyzing..."
                   />
@@ -860,11 +876,7 @@ export default function FoodScannerModal({
                           </Pressable>
                         </View>
 
-                        <ScrollView
-                          horizontal
-                          showsHorizontalScrollIndicator={false}
-                          contentContainerStyle={styles.pillRow}
-                        >
+                        <View style={styles.pillWrapRow}>
                           {HOUSEHOLD_PORTIONS.map((portion) => {
                             const selected = Number(item.grams) === portion.grams;
                             return (
@@ -879,13 +891,21 @@ export default function FoodScannerModal({
                                   selected ? styles.pillBtnNavy : [styles.pillBtnLight, FLOATING_BORDER],
                                 ]}
                               >
-                                <Text style={selected ? styles.pillTextDark : styles.pillTextLight}>
+                                <Text
+                                  style={[
+                                    selected ? styles.pillTextDark : styles.pillTextLight,
+                                    styles.pillLabelWrap,
+                                  ]}
+                                  numberOfLines={2}
+                                  adjustsFontSizeToFit
+                                  minimumFontScale={0.85}
+                                >
                                   {portion.label}
                                 </Text>
                               </Pressable>
                             );
                           })}
-                        </ScrollView>
+                        </View>
                       </FloatingCard>
                     ))}
 
@@ -914,6 +934,9 @@ const styles = StyleSheet.create({
   scrollContent: {
     padding: SCREEN_PAD,
     gap: SECTION_GAP,
+    width: '100%',
+    maxWidth: 1440,
+    alignSelf: 'center',
   },
   headerRow: {
     flexDirection: 'row',
@@ -992,13 +1015,23 @@ const styles = StyleSheet.create({
   pillRow: {
     gap: 8,
   },
+  pillWrapRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
   pillBtn: {
     minWidth: 48,
     minHeight: 48,
     borderRadius: RADII.pill,
     paddingHorizontal: 14,
+    paddingVertical: 8,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  pillLabelWrap: {
+    textAlign: 'center',
+    flexShrink: 1,
   },
   pillBtnNavy: {
     backgroundColor: COLORS.navy,

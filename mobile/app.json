@@ -3,7 +3,7 @@
     "name": "FitForge",
     "slug": "fitforge",
     "version": "1.0.0",
-    "orientation": "portrait",
+    "orientation": "default",
     "userInterfaceStyle": "light",
     "android": {
       "package": "com.fitforge.app"

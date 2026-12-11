@@ -5,6 +5,7 @@ import { getLocalDateKey } from './dateUtils';
 
 const ONBOARDING_KEY = 'fitforge_onboarding_profile';
 const WATER_KEY_PREFIX = 'fitforge_daily_water_ml_';
+const WATER_PENDING_KEY_PREFIX = 'fitforge_daily_water_pending_';
 const STEPS_KEY_PREFIX = 'fitforge_daily_steps_';
 const OFFLINE_SET_QUEUE_KEY = 'fitforge_offline_set_queue';
 
@@ -75,6 +76,20 @@ export async function getDailyWater(dateKey = getLocalDateKey()) {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
 }
 
+export async function saveDailyWaterPending(pending, dateKey = getLocalDateKey()) {
+  const key = `${WATER_PENDING_KEY_PREFIX}${dateKey}`;
+  if (!pending) {
+    await AsyncStorage.removeItem(key);
+    return;
+  }
+  await AsyncStorage.setItem(key, '1');
+}
+
+export async function getDailyWaterPending(dateKey = getLocalDateKey()) {
+  const raw = await AsyncStorage.getItem(`${WATER_PENDING_KEY_PREFIX}${dateKey}`);
+  return raw === '1';
+}
+
 export async function saveDailySteps(steps, dateKey = getLocalDateKey()) {
   await AsyncStorage.setItem(`${STEPS_KEY_PREFIX}${dateKey}`, String(Math.max(0, Math.round(Number(steps) || 0))));
 }
@@ -126,7 +141,10 @@ export async function clearAllSessionStorage() {
   try {
     const allKeys = await AsyncStorage.getAllKeys();
     const scopedKeys = allKeys.filter(
-      (k) => k.startsWith(STEPS_KEY_PREFIX) || k.startsWith(WATER_KEY_PREFIX)
+      (k) =>
+        k.startsWith(STEPS_KEY_PREFIX) ||
+        k.startsWith(WATER_KEY_PREFIX) ||
+        k.startsWith(WATER_PENDING_KEY_PREFIX)
     );
     if (scopedKeys.length > 0) {
       await AsyncStorage.multiRemove(scopedKeys);

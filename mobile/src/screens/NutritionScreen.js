@@ -351,7 +351,7 @@ export default function NutritionScreen() {
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={{ flex: 1 }}
       >
         <FlatList
@@ -361,9 +361,10 @@ export default function NutritionScreen() {
           }
           contentContainerStyle={[
             styles.listContent,
-            { paddingBottom: Math.max(insets.bottom + 128, 140) },
+            { paddingBottom: Math.max(insets.bottom + 156, 168) },
           ]}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           ListHeaderComponent={
             <View style={styles.headerBlock}>
               <FadeSlideSection>
@@ -491,6 +492,7 @@ export default function NutritionScreen() {
                 <ScrollView
                   horizontal
                   showsHorizontalScrollIndicator={false}
+                  keyboardShouldPersistTaps="handled"
                   contentContainerStyle={styles.pillRow}
                 >
                   {MEALS.map((meal) => {
@@ -516,11 +518,7 @@ export default function NutritionScreen() {
                 </ScrollView>
 
                 <Text style={styles.controlLabel}>Indian Portion / Gram Presets:</Text>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.pillRow}
-                >
+                <View style={styles.pillWrapRow}>
                   {PORTION_OPTIONS.map((opt) => {
                     const selected = portionMode === opt.key;
                     return (
@@ -535,13 +533,21 @@ export default function NutritionScreen() {
                           selected ? styles.smallPillCoral : [styles.smallPillLight, FLOATING_BORDER],
                         ]}
                       >
-                        <Text style={selected ? styles.pillTextOnDark : styles.pillTextMuted}>
+                        <Text
+                          style={[
+                            selected ? styles.pillTextOnDark : styles.pillTextMuted,
+                            styles.pillTextWrap,
+                          ]}
+                          numberOfLines={2}
+                          adjustsFontSizeToFit
+                          minimumFontScale={0.85}
+                        >
                           {opt.label}
                         </Text>
                       </Pressable>
                     );
                   })}
-                </ScrollView>
+                </View>
                 <View style={styles.customGramRow}>
                   <NeuInput
                     value={customGrams}
@@ -597,6 +603,7 @@ export default function NutritionScreen() {
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
                 contentContainerStyle={styles.categoryRow}
               >
                 {CATEGORIES.map((cat) => {
@@ -773,8 +780,11 @@ const styles = StyleSheet.create({
   },
   listContent: {
     padding: SCREEN_PAD,
-    paddingBottom: 140,
+    paddingBottom: 168,
     gap: 10,
+    width: '100%',
+    maxWidth: 1440,
+    alignSelf: 'center',
   },
   headerBlock: {
     gap: SECTION_GAP,
@@ -928,14 +938,23 @@ const styles = StyleSheet.create({
   pillRow: {
     gap: 8,
   },
+  pillWrapRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
   smallPill: {
     minWidth: 48,
     minHeight: 48,
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingVertical: 8,
     borderRadius: RADII.pill,
+  },
+  pillTextWrap: {
+    textAlign: 'center',
+    flexShrink: 1,
   },
   smallPillNavy: {
     backgroundColor: COLORS.navy,
