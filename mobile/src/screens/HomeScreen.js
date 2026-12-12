@@ -1,11 +1,13 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppState,
   KeyboardAvoidingView,
   Linking,
   Modal,
+  PermissionsAndroid,
   Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -15,6 +17,10 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import { Pedometer } from 'expo-sensors';
+import {
+  getBootStepCountAsync,
+  isStepCounterAvailableAsync,
+} from '../../modules/hardware-step-counter';
 import { apiFetch, ensureGuestSession } from '../config/api';
 import {
   FadeSlideSection,
@@ -33,9 +39,11 @@ import {
   getDailySteps,
   getDailyWater,
   getDailyWaterPending,
+  getHardwareStepBaseline,
   saveDailySteps,
   saveDailyWater,
   saveDailyWaterPending,
+  saveHardwareStepBaseline,
 } from '../utils/storage';
 import {
   COLORS,
@@ -67,27 +75,167 @@ export default function HomeScreen({ navigation }) {
   const [stepModalOpen, setStepModalOpen] = useState(false);
   const [manualStepInput, setManualStepInput] = useState('');
   const [savingSteps, setSavingSteps] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [waterMutating, setWaterMutating] = useState(false);
   const syncTimerRef = useRef(null);
   const subscriptionRef = useRef(null);
   const sessionBaseRef = useRef(0);
   const localStepsRef = useRef(0);
+  const todayRef = useRef(today);
+  const hwSyncInFlightRef = useRef(false);
 
   useEffect(() => {
     localStepsRef.current = localSteps;
   }, [localSteps]);
 
   useEffect(() => {
+    todayRef.current = today;
+  }, [today]);
+
+  const scheduleStepSync = useCallback((nextCount, syncDate = today) => {
+    if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+    syncTimerRef.current = setTimeout(async () => {
+      try {
+        const updated = await apiFetch('/activity/steps', {
+          method: 'POST',
+          body: JSON.stringify({ steps: nextCount, date: syncDate }),
+        });
+        if (updated) {
+          queryClient.setQueryData(['dailySteps', syncDate], updated);
+        }
+      } catch {
+        // Offline/guest keeps persisted local steps cleanly.
+      }
+    }, 1200);
+  }, [queryClient, today]);
+
+  const ensureAndroidStepPermission = useCallback(async (promptUser) => {
+    if (Platform.OS !== 'android' || Platform.Version < 29) {
+      return { granted: true, canAskAgain: true };
+    }
+    try {
+      const alreadyGranted = await PermissionsAndroid.check(
+        PermissionsAndroid.PERMISSIONS.ACTIVITY_RECOGNITION
+      );
+      if (alreadyGranted) {
+        return { granted: true, canAskAgain: true };
+      }
+      if (!promptUser) {
+        return { granted: false, canAskAgain: true };
+      }
+      const res = await PermissionsAndroid.request(
+        PermissionsAndroid.PERMISSIONS.ACTIVITY_RECOGNITION,
+        {
+          title: 'Physical Activity Permission',
+          message:
+            'FitForge reads Android’s hardware step counter when you open or refresh Today without draining background battery.',
+          buttonPositive: 'Allow',
+          buttonNegative: 'Not now',
+        }
+      );
+      if (res === PermissionsAndroid.RESULTS.GRANTED) {
+        return { granted: true, canAskAgain: true };
+      }
+      return {
+        granted: false,
+        canAskAgain: res !== PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN,
+      };
+    } catch {
+      return { granted: false, canAskAgain: true };
+    }
+  }, []);
+
+  const reconcileHardwareSteps = useCallback(async (
+    targetDate = today,
+    { promptPermission = true } = {}
+  ) => {
+    if (Platform.OS !== 'android' || hwSyncInFlightRef.current) {
+      return { handled: false };
+    }
+    hwSyncInFlightRef.current = true;
+    try {
+      const available = await isStepCounterAvailableAsync();
+      if (!available) {
+        return { handled: false };
+      }
+
+      const perm = await ensureAndroidStepPermission(promptPermission);
+      if (!perm.granted) {
+        setPedometerStatus('denied');
+        return { handled: true, granted: false, canAskAgain: perm.canAskAgain };
+      }
+
+      const rawBoot = await getBootStepCountAsync();
+      const currentBootSteps = Math.max(0, Math.round(Number(rawBoot) || 0));
+      const [savedSteps, existingBaseline] = await Promise.all([
+        getDailySteps(targetDate),
+        getHardwareStepBaseline(targetDate),
+      ]);
+
+      let nextDaily = targetDate === todayRef.current
+        ? Math.max(savedSteps, localStepsRef.current)
+        : savedSteps;
+
+      if (!existingBaseline || existingBaseline.trackedDate !== targetDate) {
+        await saveHardwareStepBaseline(targetDate, {
+          bootSteps: currentBootSteps,
+          trackedDate: targetDate,
+          lastSyncedBootSteps: currentBootSteps,
+        });
+      } else if (currentBootSteps < existingBaseline.lastSyncedBootSteps) {
+        // Device rebooted: reset hardware counter baseline cleanly while preserving today's logged steps.
+        await saveHardwareStepBaseline(targetDate, {
+          bootSteps: currentBootSteps,
+          trackedDate: targetDate,
+          lastSyncedBootSteps: currentBootSteps,
+        });
+      } else {
+        const delta = currentBootSteps - existingBaseline.lastSyncedBootSteps;
+        if (delta > 0) {
+          nextDaily = savedSteps + delta;
+          await saveDailySteps(nextDaily, targetDate);
+          await saveHardwareStepBaseline(targetDate, {
+            bootSteps: existingBaseline.bootSteps,
+            trackedDate: targetDate,
+            lastSyncedBootSteps: currentBootSteps,
+          });
+        }
+      }
+
+      sessionBaseRef.current = nextDaily;
+      localStepsRef.current = nextDaily;
+      setLocalSteps(nextDaily);
+      setPedometerStatus('hardware-active');
+      if (nextDaily > 0) {
+        scheduleStepSync(nextDaily, targetDate);
+      }
+      return { handled: true, granted: true, steps: nextDaily };
+    } catch {
+      return { handled: false };
+    } finally {
+      hwSyncInFlightRef.current = false;
+    }
+  }, [ensureAndroidStepPermission, scheduleStepSync, today]);
+
+  useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
         const nextToday = getLocalDateKey();
-        setToday((prev) => (prev !== nextToday ? nextToday : prev));
+        if (nextToday !== todayRef.current) {
+          todayRef.current = nextToday;
+          sessionBaseRef.current = 0;
+          localStepsRef.current = 0;
+          setLocalSteps(0);
+          setToday(nextToday);
+        }
+        reconcileHardwareSteps(nextToday, { promptPermission: false }).catch(() => {});
+        queryClient.invalidateQueries({ queryKey: ['dailySteps', nextToday] });
       }
     });
     return () => {
       if (sub && typeof sub.remove === 'function') sub.remove();
     };
-  }, []);
+  }, [queryClient, reconcileHardwareSteps]);
 
   const profile = useFitForgeStore((s) => s.profile);
   const draft = useFitForgeStore((s) => s.draft);
@@ -179,6 +327,17 @@ export default function HomeScreen({ navigation }) {
           const best = Math.max(cached, res.steps);
           setLocalSteps(best);
           await saveDailySteps(best, today);
+          if (cached > res.steps) {
+            try {
+              const synced = await apiFetch('/activity/steps', {
+                method: 'POST',
+                body: JSON.stringify({ steps: cached, date: today }),
+              });
+              if (synced) return synced;
+            } catch {
+              // Offline fallback keeps cached value.
+            }
+          }
         }
         return res;
       } catch {
@@ -198,25 +357,15 @@ export default function HomeScreen({ navigation }) {
     },
   });
 
-  const scheduleStepSync = (nextCount) => {
-    if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
-    syncTimerRef.current = setTimeout(async () => {
-      try {
-        const updated = await apiFetch('/activity/steps', {
-          method: 'POST',
-          body: JSON.stringify({ steps: nextCount, date: today }),
-        });
-        if (updated) {
-          queryClient.setQueryData(['dailySteps', today], updated);
-        }
-      } catch {
-        // Offline/guest keeps persisted local steps cleanly.
-      }
-    }, 1200);
-  };
-
   const startLivePedometer = async (mountedFlag, persistedBase) => {
     try {
+      if (Platform.OS === 'android') {
+        const hwResult = await reconcileHardwareSteps(today, { promptPermission: true });
+        if (hwResult.handled) {
+          return hwResult;
+        }
+      }
+
       const available = await Pedometer.isAvailableAsync();
       if (!available || !mountedFlag()) {
         if (mountedFlag()) setPedometerStatus('unavailable');
@@ -311,12 +460,33 @@ export default function HomeScreen({ navigation }) {
     }
     const persisted = await getDailySteps(today);
     const result = await startLivePedometer(() => true, Math.max(persisted, localSteps));
-    if (result && result.status !== 'granted' && result.canAskAgain === false) {
+    if (
+      result &&
+      ((result.status && result.status !== 'granted') || result.granted === false) &&
+      result.canAskAgain === false
+    ) {
       Linking.openSettings().catch(() => {});
     } else if (pedometerStatus === 'unavailable') {
       Linking.openSettings().catch(() => {});
     }
   };
+
+  const handleRefresh = useCallback(async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      await reconcileHardwareSteps(today, { promptPermission: true });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['workoutSplits'] }),
+        queryClient.invalidateQueries({ queryKey: ['nutritionLogs', today] }),
+        queryClient.invalidateQueries({ queryKey: ['waterLogs', today] }),
+        queryClient.invalidateQueries({ queryKey: ['dailySteps', today] }),
+        queryClient.invalidateQueries({ queryKey: ['measurements', 'weight'] }),
+      ]);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [queryClient, reconcileHardwareSteps, refreshing, today]);
 
   const activeSplit = splits[0] || null;
   const todaySplitDay = useMemo(() => {
@@ -406,6 +576,22 @@ export default function HomeScreen({ navigation }) {
       localStepsRef.current = parsed;
       setLocalSteps(parsed);
       await saveDailySteps(parsed, today);
+      if (Platform.OS === 'android') {
+        try {
+          if (await isStepCounterAvailableAsync()) {
+            const rawBoot = await getBootStepCountAsync();
+            const bootNow = Math.max(0, Math.round(Number(rawBoot) || 0));
+            const existing = await getHardwareStepBaseline(today);
+            await saveHardwareStepBaseline(today, {
+              bootSteps: existing?.trackedDate === today ? existing.bootSteps : bootNow,
+              trackedDate: today,
+              lastSyncedBootSteps: bootNow,
+            });
+          }
+        } catch {
+          // Ignore if sensor unavailable/ungranted during manual edit.
+        }
+      }
       setStepModalOpen(false);
       try {
         const updated = await apiFetch('/activity/steps', {
@@ -449,6 +635,14 @@ export default function HomeScreen({ navigation }) {
           styles.scrollContent,
           { paddingBottom: Math.max(insets.bottom + 156, 168) },
         ]}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={handleRefresh}
+            colors={[COLORS.coral]}
+            tintColor={COLORS.coral}
+          />
+        }
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.topBar}>
@@ -607,11 +801,13 @@ export default function HomeScreen({ navigation }) {
                       numberOfLines={2}
                       maxFontSizeMultiplier={1.4}
                     >
-                      {pedometerStatus === 'active'
-                        ? 'Auto pedometer live'
-                        : pedometerStatus === 'denied'
-                          ? 'Sensor off · Tap to enable'
-                          : 'Auto sync ready'}
+                      {pedometerStatus === 'hardware-active'
+                        ? 'Hardware counter active'
+                        : pedometerStatus === 'active'
+                          ? 'Auto pedometer live'
+                          : pedometerStatus === 'denied'
+                            ? 'Sensor off · Tap to enable'
+                            : 'Auto sync ready'}
                     </Text>
                   </Pressable>
                 </FloatingCard>

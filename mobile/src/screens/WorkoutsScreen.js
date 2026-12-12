@@ -16,6 +16,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { apiFetch, ensureGuestSession, flushOfflineWorkoutQueue } from '../config/api';
+import { fetchExercisesCatalog, OFFLINE_EXERCISES } from '../utils/catalogCache';
 import { enqueueWorkoutSet, getQueuedWorkoutSets } from '../utils/storage';
 import {
   FadeSlideSection,
@@ -150,7 +151,9 @@ export default function WorkoutsScreen({
 
   const { data: exercises = [], isLoading, isError, error, refetch } = useQuery({
     queryKey: ['exercises'],
-    queryFn: () => apiFetch('/exercises'),
+    queryFn: () => fetchExercisesCatalog(queryClient),
+    initialData: OFFLINE_EXERCISES,
+    initialDataUpdatedAt: 0,
   });
 
   const { data: progress } = useQuery({

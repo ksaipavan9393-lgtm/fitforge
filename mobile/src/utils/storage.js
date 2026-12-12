@@ -7,6 +7,9 @@ const ONBOARDING_KEY = 'fitforge_onboarding_profile';
 const WATER_KEY_PREFIX = 'fitforge_daily_water_ml_';
 const WATER_PENDING_KEY_PREFIX = 'fitforge_daily_water_pending_';
 const STEPS_KEY_PREFIX = 'fitforge_daily_steps_';
+const HW_STEP_BASELINE_PREFIX = 'fitforge_hw_step_baseline_';
+const CACHED_EXERCISES_KEY = 'fitforge_cached_exercises';
+const CACHED_FOODS_KEY = 'fitforge_cached_foods';
 const OFFLINE_SET_QUEUE_KEY = 'fitforge_offline_set_queue';
 
 const webMemoryTokens = new Map();
@@ -101,6 +104,74 @@ export async function getDailySteps(dateKey = getLocalDateKey()) {
   return Number.isFinite(parsed) && parsed >= 0 ? Math.round(parsed) : 0;
 }
 
+export async function saveHardwareStepBaseline(dateKey = getLocalDateKey(), baseline) {
+  if (!baseline || typeof baseline !== 'object') {
+    await AsyncStorage.removeItem(`${HW_STEP_BASELINE_PREFIX}${dateKey}`);
+    return;
+  }
+  const bootSteps = Math.max(0, Math.round(Number(baseline.bootSteps) || 0));
+  const lastSyncedBootSteps = Math.max(0, Math.round(Number(baseline.lastSyncedBootSteps) || 0));
+  const payload = {
+    bootSteps,
+    trackedDate: String(baseline.trackedDate || dateKey),
+    lastSyncedBootSteps,
+  };
+  await AsyncStorage.setItem(`${HW_STEP_BASELINE_PREFIX}${dateKey}`, JSON.stringify(payload));
+}
+
+export async function getHardwareStepBaseline(dateKey = getLocalDateKey()) {
+  const raw = await AsyncStorage.getItem(`${HW_STEP_BASELINE_PREFIX}${dateKey}`);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    const bootSteps = Number(parsed.bootSteps);
+    const lastSyncedBootSteps = Number(parsed.lastSyncedBootSteps);
+    if (!Number.isFinite(bootSteps) || !Number.isFinite(lastSyncedBootSteps)) {
+      return null;
+    }
+    return {
+      bootSteps: Math.max(0, Math.round(bootSteps)),
+      trackedDate: String(parsed.trackedDate || dateKey),
+      lastSyncedBootSteps: Math.max(0, Math.round(lastSyncedBootSteps)),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function getCachedExercises() {
+  const raw = await AsyncStorage.getItem(CACHED_EXERCISES_KEY);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function saveCachedExercises(exercises) {
+  if (!Array.isArray(exercises) || exercises.length === 0) return;
+  await AsyncStorage.setItem(CACHED_EXERCISES_KEY, JSON.stringify(exercises));
+}
+
+export async function getCachedFoods() {
+  const raw = await AsyncStorage.getItem(CACHED_FOODS_KEY);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function saveCachedFoods(foods) {
+  if (!Array.isArray(foods) || foods.length === 0) return;
+  await AsyncStorage.setItem(CACHED_FOODS_KEY, JSON.stringify(foods));
+}
+
 export async function getQueuedWorkoutSets() {
   const raw = await AsyncStorage.getItem(OFFLINE_SET_QUEUE_KEY);
   if (!raw) return [];
@@ -143,6 +214,7 @@ export async function clearAllSessionStorage() {
     const scopedKeys = allKeys.filter(
       (k) =>
         k.startsWith(STEPS_KEY_PREFIX) ||
+        k.startsWith(HW_STEP_BASELINE_PREFIX) ||
         k.startsWith(WATER_KEY_PREFIX) ||
         k.startsWith(WATER_PENDING_KEY_PREFIX)
     );

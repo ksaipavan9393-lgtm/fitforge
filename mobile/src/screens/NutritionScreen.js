@@ -14,6 +14,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { apiFetch, ensureGuestSession } from '../config/api';
+import { fetchFoodsCatalog } from '../utils/catalogCache';
 import { getLocalDateKey } from '../utils/dateUtils';
 import { OFFLINE_INDIAN_FOODS } from '../utils/offlineFoods';
 import {
@@ -106,29 +107,16 @@ export default function NutritionScreen() {
 
   const { data: foods = [], isLoading, isError, error, refetch } = useQuery({
     queryKey: ['foods', debouncedQuery],
-    queryFn: async () => {
-      try {
-        const qParam = debouncedQuery
-          ? `?q=${encodeURIComponent(debouncedQuery)}&limit=100`
-          : '?limit=300';
-        const res = await apiFetch(`/foods${qParam}`);
-        return Array.isArray(res) && res.length > 0 ? res : OFFLINE_INDIAN_FOODS;
-      } catch {
-        return OFFLINE_INDIAN_FOODS;
-      }
-    },
+    queryFn: () => fetchFoodsCatalog(debouncedQuery, queryClient),
+    initialData: () => queryClient.getQueryData(['foods', '']) || OFFLINE_INDIAN_FOODS,
+    initialDataUpdatedAt: 0,
   });
 
   const { data: baseFoods = [] } = useQuery({
     queryKey: ['foods', ''],
-    queryFn: async () => {
-      try {
-        const res = await apiFetch('/foods?limit=300');
-        return Array.isArray(res) && res.length > 0 ? res : OFFLINE_INDIAN_FOODS;
-      } catch {
-        return OFFLINE_INDIAN_FOODS;
-      }
-    },
+    queryFn: () => fetchFoodsCatalog('', queryClient),
+    initialData: OFFLINE_INDIAN_FOODS,
+    initialDataUpdatedAt: 0,
   });
 
   const { data: recipes = [] } = useQuery({

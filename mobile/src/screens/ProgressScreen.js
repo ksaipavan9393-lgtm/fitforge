@@ -15,6 +15,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Polyline, Circle as SvgCircle } from 'react-native-svg';
 import { apiFetch } from '../config/api';
+import { fetchExercisesCatalog, OFFLINE_EXERCISES } from '../utils/catalogCache';
 import { getLocalDateKey } from '../utils/dateUtils';
 import {
   FloatingCard,
@@ -73,7 +74,9 @@ export default function ProgressScreen({ navigation, embedded = false }) {
 
   const { data: exercises = [] } = useQuery({
     queryKey: ['exercises'],
-    queryFn: () => apiFetch('/exercises'),
+    queryFn: () => fetchExercisesCatalog(queryClient),
+    initialData: OFFLINE_EXERCISES,
+    initialDataUpdatedAt: 0,
   });
 
   const {
