@@ -1,3 +1,3 @@
-import offlineFoods from '../data/offlineFoods.json';
+import indianFoods from '../data/indianFoods.json';
 
-export const OFFLINE_INDIAN_FOODS = offlineFoods;
+export const OFFLINE_INDIAN_FOODS = indianFoods;

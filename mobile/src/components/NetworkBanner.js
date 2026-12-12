@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import {
   checkBackendHealth,
@@ -10,6 +11,7 @@ import {
 import { COLORS, RADII, SCREEN_PAD } from '../theme/tokens';
 
 export default function NetworkBanner() {
+  const insets = useSafeAreaInsets();
   const [status, setStatus] = useState(() => getNetworkStatus());
   const [checking, setChecking] = useState(false);
 
@@ -46,7 +48,7 @@ export default function NetworkBanner() {
   };
 
   return (
-    <View style={styles.container} pointerEvents="box-none">
+    <View style={[styles.container, { top: Math.max(insets.top + 6, 10) }]} pointerEvents="box-none">
       <View style={styles.banner}>
         <Ionicons
           name={status.isOffline ? 'cloud-offline-outline' : 'cloud-upload-outline'}

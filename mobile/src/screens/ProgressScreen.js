@@ -360,8 +360,11 @@ export default function ProgressScreen({ navigation, embedded = false }) {
           <NeuCard style={styles.stateCard}>
             <Text style={styles.errorText}>
               {error?.status === 401
-                ? 'Sign in on the Profile tab to sync your personal progression charts.'
-                : error?.message || 'Could not load weekly progress.'}
+                ? 'Sign in to sync your personal progression charts.'
+                : String(error?.message || '').includes('Exception') ||
+                    String(error?.message || '').includes('Network request failed')
+                  ? 'Offline · Connect to sync progression charts.'
+                  : error?.message || 'Could not load weekly progress.'}
             </Text>
             <GradientPillButton title="Retry" onPress={refetch} />
           </NeuCard>

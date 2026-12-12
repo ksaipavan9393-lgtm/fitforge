@@ -12,7 +12,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { apiFetch } from '../config/api';
-import { clearOnboardingProfile, setStoredToken } from '../utils/storage';
+import { clearOnboardingProfile, saveAuthSession } from '../utils/storage';
 import { useFitForgeStore } from '../store/onboardingStore';
 import {
   GradientPillButton,
@@ -51,14 +51,13 @@ export default function RegisterScreen({ navigation }) {
         }),
       });
 
-      await setStoredToken('accessToken', data.accessToken);
-      await setStoredToken('refreshToken', data.refreshToken);
+      const token = data.token || data.accessToken;
       const userObj = data.user || {
         id: data.id,
         email: data.email,
         fullName: data.fullName,
       };
-      await AsyncStorage.setItem('user', JSON.stringify(userObj));
+      await saveAuthSession(token, userObj, data.refreshToken);
       await clearOnboardingProfile();
       updateDraft({ fullName: userObj.fullName, email: userObj.email });
 

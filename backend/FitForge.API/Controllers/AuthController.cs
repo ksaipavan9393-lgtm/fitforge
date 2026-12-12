@@ -127,16 +127,23 @@ public class AuthController : ControllerBase
             return BadRequest(new { error = "Valid email and password (min 8 characters) are required" });
 
         if (_context.Users.Any(u => u.Email.ToLower() == normalizedEmail))
-            return Conflict(new { error = "Email is already registered" });
+            return Conflict(new
+            {
+                error = "An account with this email already exists",
+                message = "An account with this email already exists"
+            });
 
         string hashedPassword = HashPassword(request.Password);
         var refreshToken = _authService.GenerateRefreshToken();
         var expiryUtc = DateTime.UtcNow.AddDays(30);
+        var resolvedName = !string.IsNullOrWhiteSpace(request.FullName)
+            ? request.FullName.Trim()
+            : (request.Name?.Trim() ?? string.Empty);
 
         var user = new User
         {
             Email = normalizedEmail,
-            FullName = request.FullName?.Trim() ?? string.Empty,
+            FullName = resolvedName,
             PasswordHash = hashedPassword,
             IsEmailConfirmed = true,
             RefreshToken = refreshToken,
@@ -145,6 +152,8 @@ public class AuthController : ControllerBase
 
         _context.Users.Add(user);
         _context.SaveChanges();
+
+        AssignUnownedRecordsToFirstUser(user.Id);
 
         _context.RefreshTokens.Add(new RefreshToken
         {
@@ -159,13 +168,14 @@ public class AuthController : ControllerBase
 
         return Created("", new
         {
+            token = accessToken,
             accessToken,
             refreshToken,
             expiresIn = 3600,
             user.Id,
             user.Email,
             user.FullName,
-            user = new { user.Id, user.Email, user.FullName }
+            user = new { user.Id, user.Email, user.FullName, name = user.FullName }
         });
     }
 
@@ -184,7 +194,11 @@ public class AuthController : ControllerBase
         var user = _context.Users.FirstOrDefault(u => u.Email.ToLower() == normalizedEmail);
 
         if (user == null)
-            return Unauthorized(new { error = "Invalid credentials" });
+            return Unauthorized(new
+            {
+                error = "Incorrect email or password",
+                message = "Incorrect email or password"
+            });
 
         if (user.IsLockedOut && user.LockEndTime.HasValue)
         {
@@ -210,7 +224,11 @@ public class AuthController : ControllerBase
             }
             user.LastModifiedOn = DateTime.UtcNow;
             _context.SaveChanges();
-            return Unauthorized(new { error = "Invalid credentials" });
+            return Unauthorized(new
+            {
+                error = "Incorrect email or password",
+                message = "Incorrect email or password"
+            });
         }
 
         if (!user.IsEmailConfirmed)
@@ -253,13 +271,14 @@ public class AuthController : ControllerBase
 
         return Ok(new
         {
+            token = accessToken,
             accessToken,
             refreshToken,
             expiresIn = 3600,
             user.Id,
             user.Email,
             user.FullName,
-            user = new { user.Id, user.Email, user.FullName }
+            user = new { user.Id, user.Email, user.FullName, name = user.FullName }
         });
     }
 
@@ -576,6 +595,56 @@ public class AuthController : ControllerBase
 
         await tx.CommitAsync();
         return NoContent();
+    }
+
+    private void AssignUnownedRecordsToFirstUser(int userId)
+    {
+        var hasOtherRegisteredUsers = _context.Users
+            .AsNoTracking()
+            .Any(u => u.Id != userId && !u.Email.EndsWith("@fitforge.guest"));
+        if (hasOtherRegisteredUsers)
+            return;
+
+        var validUserIds = _context.Users.AsNoTracking().Select(u => u.Id).ToHashSet();
+
+        foreach (var plan in _context.WorkoutPlans.Where(p => !validUserIds.Contains(p.UserId)))
+            plan.UserId = userId;
+        foreach (var session in _context.WorkoutSessions.Where(s => !validUserIds.Contains(s.UserId)))
+            session.UserId = userId;
+        foreach (var pr in _context.PersonalRecords.Where(p => !validUserIds.Contains(p.UserId)))
+            pr.UserId = userId;
+        foreach (var meal in _context.Meals.Where(m => !validUserIds.Contains(m.UserId)))
+            meal.UserId = userId;
+        foreach (var foodLog in _context.FoodLogs.Where(f => !validUserIds.Contains(f.UserId)))
+            foodLog.UserId = userId;
+        foreach (var waterLog in _context.WaterLogs.Where(w => !validUserIds.Contains(w.UserId)))
+            waterLog.UserId = userId;
+        foreach (var measurement in _context.Measurements.Where(m => !validUserIds.Contains(m.UserId)))
+            measurement.UserId = userId;
+        foreach (var pref in _context.UserPreferences.Where(p => !validUserIds.Contains(p.UserId)))
+            pref.UserId = userId;
+        foreach (var custom in _context.CustomFoods.Where(c => !validUserIds.Contains(c.UserId)))
+            custom.UserId = userId;
+
+        var existingDates = _context.DailyActivities
+            .Where(a => a.UserId == userId)
+            .Select(a => a.Date)
+            .ToHashSet();
+        foreach (var act in _context.DailyActivities.Where(a => !validUserIds.Contains(a.UserId)))
+        {
+            if (!existingDates.Contains(act.Date))
+            {
+                act.UserId = userId;
+                existingDates.Add(act.Date);
+            }
+        }
+
+        if (!_context.UserProfiles.Any(p => p.UserId == userId))
+        {
+            var orphanProfile = _context.UserProfiles.FirstOrDefault(p => !validUserIds.Contains(p.UserId));
+            if (orphanProfile != null)
+                orphanProfile.UserId = userId;
+        }
     }
 
     private static string HashToken(string rawToken)

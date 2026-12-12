@@ -15,6 +15,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { apiFetch } from '../config/api';
 import { fetchExercisesCatalog, OFFLINE_EXERCISES } from '../utils/catalogCache';
+import ExerciseFormModal from '../components/ExerciseFormModal';
 import {
   FadeSlideSection,
   GradientPillButton,
@@ -63,6 +64,24 @@ export default function SplitPlannerScreen({
   const [exSearch, setExSearch] = useState('');
   const [savingSplit, setSavingSplit] = useState(false);
   const [builderError, setBuilderError] = useState('');
+  const [demoExercise, setDemoExercise] = useState(null);
+
+  const openFormDemo = (ex) => {
+    const match =
+      exercises.find((c) => c.id === ex.exerciseId) ||
+      exercises.find(
+        (c) => (c.name || '').toLowerCase() === (ex.exerciseName || '').toLowerCase()
+      );
+    setDemoExercise(
+      match || {
+        id: ex.exerciseId,
+        name: ex.exerciseName,
+        category: ex.category,
+        targetSets: String(ex.targetSets || 3),
+        targetReps: String(ex.targetReps || 10),
+      }
+    );
+  };
 
   const { data: exercises = [] } = useQuery({
     queryKey: ['exercises'],
@@ -433,7 +452,12 @@ export default function SplitPlannerScreen({
                   {(activeDayObj?.exercises || []).map((ex, idx) => (
                     <View key={`${ex.exerciseId}-${idx}`}>
                       {idx > 0 ? <View style={styles.dashedDivider} /> : null}
-                      <View style={styles.exRow}>
+                      <Pressable
+                        onPress={() => openFormDemo(ex)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`View form demo for ${ex.exerciseName}`}
+                        style={styles.exRow}
+                      >
                         <View style={{ flex: 1, gap: 3 }}>
                           <Text style={styles.exName}>{ex.exerciseName}</Text>
                           <Text style={styles.exMeta}>
@@ -445,7 +469,11 @@ export default function SplitPlannerScreen({
                               : `Start: ${ex.startingWeightKg} kg · Target: ${ex.nextTarget?.weightKg} kg × ${ex.nextTarget?.reps}`}
                           </Text>
                         </View>
-                      </View>
+                        <View style={styles.demoPill}>
+                          <Ionicons name="play-circle-outline" size={18} color={COLORS.amber} />
+                          <Text style={styles.demoPillText}>Demo</Text>
+                        </View>
+                      </Pressable>
                     </View>
                   ))}
                 </>
@@ -618,6 +646,12 @@ export default function SplitPlannerScreen({
           </NeuCard>
         </KeyboardAvoidingView>
       </Modal>
+
+      <ExerciseFormModal
+        visible={Boolean(demoExercise)}
+        exercise={demoExercise}
+        onClose={() => setDemoExercise(null)}
+      />
     </Wrapper>
   );
 }
@@ -786,7 +820,26 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
   exRow: {
-    paddingVertical: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    minHeight: 48,
+    paddingVertical: 6,
+  },
+  demoPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: COLORS.navySecondary,
+    borderRadius: RADII.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    minHeight: 36,
+  },
+  demoPillText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.amber,
   },
   exName: {
     fontSize: 15,

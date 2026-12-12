@@ -21,7 +21,12 @@ import {
   getBootStepCountAsync,
   isStepCounterAvailableAsync,
 } from '../../modules/hardware-step-counter';
-import { apiFetch, ensureGuestSession } from '../config/api';
+import {
+  apiFetch,
+  ensureGuestSession,
+  getNetworkStatus,
+  subscribeNetworkStatus,
+} from '../config/api';
 import {
   FadeSlideSection,
   FloatingCard,
@@ -77,6 +82,10 @@ export default function HomeScreen({ navigation }) {
   const [savingSteps, setSavingSteps] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [waterMutating, setWaterMutating] = useState(false);
+  const [bannerVisible, setBannerVisible] = useState(() => {
+    const st = getNetworkStatus();
+    return Boolean(st.isOffline || st.queuedCount > 0);
+  });
   const syncTimerRef = useRef(null);
   const subscriptionRef = useRef(null);
   const sessionBaseRef = useRef(0);
@@ -91,6 +100,12 @@ export default function HomeScreen({ navigation }) {
   useEffect(() => {
     todayRef.current = today;
   }, [today]);
+
+  useEffect(() => {
+    return subscribeNetworkStatus((st) => {
+      setBannerVisible(Boolean(st?.isOffline || st?.queuedCount > 0));
+    });
+  }, []);
 
   const scheduleStepSync = useCallback((nextCount, syncDate = today) => {
     if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
@@ -217,6 +232,74 @@ export default function HomeScreen({ navigation }) {
     }
   }, [ensureAndroidStepPermission, scheduleStepSync, today]);
 
+  const reconcileIosSteps = useCallback(async (
+    targetDate = today,
+    { promptPermission = false } = {}
+  ) => {
+    if (Platform.OS !== 'ios') {
+      return { handled: false };
+    }
+    try {
+      const available = await Pedometer.isAvailableAsync();
+      if (!available) {
+        return { handled: false };
+      }
+
+      let perm = null;
+      if (typeof Pedometer.getPermissionsAsync === 'function') {
+        perm = await Pedometer.getPermissionsAsync();
+      }
+      if ((!perm || perm.status !== 'granted') && promptPermission && typeof Pedometer.requestPermissionsAsync === 'function') {
+        perm = await Pedometer.requestPermissionsAsync();
+      }
+      if (perm && perm.status && perm.status !== 'granted') {
+        setPedometerStatus('denied');
+        return { handled: true, granted: false, canAskAgain: perm.canAskAgain !== false };
+      }
+
+      const [year, month, day] = String(targetDate).split('-').map(Number);
+      const start = new Date(year, (month || 1) - 1, day || 1, 0, 0, 0, 0);
+      const end = new Date();
+      const [savedSteps, past] = await Promise.all([
+        getDailySteps(targetDate),
+        Pedometer.getStepCountAsync(start, end).catch(() => null),
+      ]);
+
+      const pastSteps = typeof past?.steps === 'number' ? Math.max(0, Math.round(past.steps)) : 0;
+      const base = targetDate === todayRef.current
+        ? Math.max(savedSteps, localStepsRef.current)
+        : savedSteps;
+      const nextDaily = Math.max(base, pastSteps);
+
+      if (nextDaily > savedSteps) {
+        await saveDailySteps(nextDaily, targetDate);
+      }
+      sessionBaseRef.current = nextDaily;
+      localStepsRef.current = nextDaily;
+      setLocalSteps(nextDaily);
+      setPedometerStatus('active');
+      if (nextDaily > 0) {
+        scheduleStepSync(nextDaily, targetDate);
+      }
+      return { handled: true, granted: true, steps: nextDaily };
+    } catch {
+      return { handled: false };
+    }
+  }, [scheduleStepSync, today]);
+
+  const reconcileBackgroundSteps = useCallback(async (
+    targetDate = today,
+    options = { promptPermission: false }
+  ) => {
+    if (Platform.OS === 'android') {
+      return reconcileHardwareSteps(targetDate, options);
+    }
+    if (Platform.OS === 'ios') {
+      return reconcileIosSteps(targetDate, options);
+    }
+    return { handled: false };
+  }, [reconcileHardwareSteps, reconcileIosSteps, today]);
+
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
@@ -228,14 +311,14 @@ export default function HomeScreen({ navigation }) {
           setLocalSteps(0);
           setToday(nextToday);
         }
-        reconcileHardwareSteps(nextToday, { promptPermission: false }).catch(() => {});
+        reconcileBackgroundSteps(nextToday, { promptPermission: false }).catch(() => {});
         queryClient.invalidateQueries({ queryKey: ['dailySteps', nextToday] });
       }
     });
     return () => {
       if (sub && typeof sub.remove === 'function') sub.remove();
     };
-  }, [queryClient, reconcileHardwareSteps]);
+  }, [queryClient, reconcileBackgroundSteps]);
 
   const profile = useFitForgeStore((s) => s.profile);
   const draft = useFitForgeStore((s) => s.draft);
@@ -475,18 +558,26 @@ export default function HomeScreen({ navigation }) {
     if (refreshing) return;
     setRefreshing(true);
     try {
-      await reconcileHardwareSteps(today, { promptPermission: true });
+      const activeDate = getLocalDateKey();
+      if (activeDate !== todayRef.current) {
+        todayRef.current = activeDate;
+        sessionBaseRef.current = 0;
+        localStepsRef.current = 0;
+        setLocalSteps(0);
+        setToday(activeDate);
+      }
+      await reconcileBackgroundSteps(activeDate, { promptPermission: true });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['workoutSplits'] }),
-        queryClient.invalidateQueries({ queryKey: ['nutritionLogs', today] }),
-        queryClient.invalidateQueries({ queryKey: ['waterLogs', today] }),
-        queryClient.invalidateQueries({ queryKey: ['dailySteps', today] }),
+        queryClient.invalidateQueries({ queryKey: ['nutritionLogs', activeDate] }),
+        queryClient.invalidateQueries({ queryKey: ['waterLogs', activeDate] }),
+        queryClient.invalidateQueries({ queryKey: ['dailySteps', activeDate] }),
         queryClient.invalidateQueries({ queryKey: ['measurements', 'weight'] }),
       ]);
     } finally {
       setRefreshing(false);
     }
-  }, [queryClient, reconcileHardwareSteps, refreshing, today]);
+  }, [queryClient, reconcileBackgroundSteps, refreshing]);
 
   const activeSplit = splits[0] || null;
   const todaySplitDay = useMemo(() => {
@@ -633,7 +724,10 @@ export default function HomeScreen({ navigation }) {
       <ScrollView
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingBottom: Math.max(insets.bottom + 156, 168) },
+          {
+            paddingTop: bannerVisible ? SCREEN_PAD + 58 : SCREEN_PAD,
+            paddingBottom: Math.max(insets.bottom + 156, 168),
+          },
         ]}
         refreshControl={
           <RefreshControl

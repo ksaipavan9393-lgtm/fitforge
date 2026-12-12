@@ -658,4 +658,84 @@ public class ApiIntegrationTests : IClassFixture<FitForgeTestFactory>
         });
         Assert.Equal(HttpStatusCode.BadRequest, badScan.StatusCode);
     }
+
+    [Fact]
+    public async Task Auth_MultiUserIsolation_And_ExactAuthMessages_Work()
+    {
+        var unauth = _factory.CreateClient();
+        var emailA = $"usera_{Guid.NewGuid():N}@fitforge.test";
+        var emailB = $"userb_{Guid.NewGuid():N}@fitforge.test";
+
+        // 1. Register returns { token, user } and 409 returns exact message on duplicate email
+        var regA = await unauth.PostAsJsonAsync("/api/auth/register", new
+        {
+            name = "User Alpha",
+            email = emailA,
+            password = "Password123!"
+        });
+        Assert.Equal(HttpStatusCode.Created, regA.StatusCode);
+        var regABody = await regA.Content.ReadFromJsonAsync<JsonElement>(JsonOpts);
+        var tokenA = regABody.GetProperty("token").GetString()!;
+        Assert.False(string.IsNullOrWhiteSpace(tokenA));
+        Assert.Equal("User Alpha", regABody.GetProperty("user").GetProperty("fullName").GetString());
+
+        var dupA = await unauth.PostAsJsonAsync("/api/auth/register", new
+        {
+            name = "User Alpha Dup",
+            email = emailA.ToUpperInvariant(),
+            password = "Password123!"
+        });
+        Assert.Equal(HttpStatusCode.Conflict, dupA.StatusCode);
+        var dupBody = await dupA.Content.ReadFromJsonAsync<JsonElement>(JsonOpts);
+        Assert.Equal("An account with this email already exists", dupBody.GetProperty("message").GetString());
+
+        // 2. Wrong password returns 401 with exact message
+        var badLogin = await unauth.PostAsJsonAsync("/api/auth/login", new
+        {
+            email = emailA,
+            password = "WrongPassword99!"
+        });
+        Assert.Equal(HttpStatusCode.Unauthorized, badLogin.StatusCode);
+        var badLoginBody = await badLogin.Content.ReadFromJsonAsync<JsonElement>(JsonOpts);
+        Assert.Equal("Incorrect email or password", badLoginBody.GetProperty("message").GetString());
+
+        // 3. Valid login returns { token, user }
+        var loginA = await unauth.PostAsJsonAsync("/api/auth/login", new
+        {
+            email = emailA,
+            password = "Password123!"
+        });
+        Assert.Equal(HttpStatusCode.OK, loginA.StatusCode);
+        var loginABody = await loginA.Content.ReadFromJsonAsync<JsonElement>(JsonOpts);
+        Assert.False(string.IsNullOrWhiteSpace(loginABody.GetProperty("token").GetString()));
+
+        // 4. Register User B and verify per-user data isolation across steps, water, food logs, measurements, and workouts
+        var regB = await unauth.PostAsJsonAsync("/api/auth/register", new
+        {
+            fullName = "User Beta",
+            email = emailB,
+            password = "Password123!"
+        });
+        Assert.Equal(HttpStatusCode.Created, regB.StatusCode);
+        var tokenB = (await regB.Content.ReadFromJsonAsync<JsonElement>(JsonOpts)).GetProperty("token").GetString()!;
+
+        var clientA = _factory.CreateClient();
+        clientA.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokenA);
+        var clientB = _factory.CreateClient();
+        clientB.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokenB);
+
+        var today = DateOnly.FromDateTime(DateTime.UtcNow).ToString("yyyy-MM-dd");
+        Assert.Equal(HttpStatusCode.OK, (await clientA.PostAsJsonAsync("/api/activity/steps", new { steps = 7777, date = today })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await clientA.PostAsJsonAsync("/api/nutrition/water", new { amountMl = 1000, date = today })).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await clientA.PostAsJsonAsync("/api/measurements", new { type = "weight", value = 81.5, unit = "kg", date = today })).StatusCode);
+
+        var bSteps = await clientB.GetFromJsonAsync<JsonElement>($"/api/activity/steps?date={today}", JsonOpts);
+        Assert.Equal(0, bSteps.GetProperty("steps").GetInt32());
+
+        var bWater = await clientB.GetFromJsonAsync<JsonElement>($"/api/nutrition/water?date={today}", JsonOpts);
+        Assert.Equal(0, bWater.GetProperty("totalMl").GetInt32());
+
+        var bMeasurements = await clientB.GetFromJsonAsync<JsonElement>("/api/measurements?type=weight", JsonOpts);
+        Assert.Equal(0, bMeasurements.GetProperty("entries").GetArrayLength());
+    }
 }

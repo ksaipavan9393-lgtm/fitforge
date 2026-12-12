@@ -8,6 +8,11 @@
     "android": {
       "package": "com.fitforge.app"
     },
+    "ios": {
+      "infoPlist": {
+        "NSMotionUsageDescription": "FitForge uses motion and fitness activity to count your daily steps in the background without draining battery."
+      }
+    },
     "assetBundlePatterns": [
       "**/*"
     ],
@@ -22,7 +27,8 @@
       ],
       "expo-image-picker",
       "expo-notifications",
-      "expo-status-bar"
+      "expo-status-bar",
+      "expo-image"
     ]
   }
 }

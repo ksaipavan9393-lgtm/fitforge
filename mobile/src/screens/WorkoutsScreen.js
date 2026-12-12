@@ -15,9 +15,16 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
-import { apiFetch, ensureGuestSession, flushOfflineWorkoutQueue } from '../config/api';
+import {
+  apiFetch,
+  ensureGuestSession,
+  flushOfflineWorkoutQueue,
+  getNetworkStatus,
+  subscribeNetworkStatus,
+} from '../config/api';
 import { fetchExercisesCatalog, OFFLINE_EXERCISES } from '../utils/catalogCache';
 import { enqueueWorkoutSet, getQueuedWorkoutSets } from '../utils/storage';
+import ExerciseFormModal from '../components/ExerciseFormModal';
 import {
   FadeSlideSection,
   FloatingCard,
@@ -110,6 +117,8 @@ export default function WorkoutsScreen({
   const [restSeconds, setRestSeconds] = useState(60);
   const [timerRunning, setTimerRunning] = useState(false);
   const [queuedCount, setQueuedCount] = useState(0);
+  const [demoExercise, setDemoExercise] = useState(null);
+  const [isOffline, setIsOffline] = useState(() => getNetworkStatus().isOffline);
   const restEndTimeRef = useRef(0);
   const logInFlightRef = useRef(false);
   const sessionInitPromiseRef = useRef(null);
@@ -128,6 +137,11 @@ export default function WorkoutsScreen({
       setQueuedCount(q.length);
     }
   };
+
+  useEffect(() => {
+    const unsub = subscribeNetworkStatus((st) => setIsOffline(Boolean(st?.isOffline)));
+    return unsub;
+  }, []);
 
   useEffect(() => {
     syncOfflineQueue();
@@ -537,6 +551,11 @@ export default function WorkoutsScreen({
                     <Text style={styles.title}>{activeExercise.name}</Text>
                   </View>
                   <NeuCircleButton
+                    onPress={() => setDemoExercise(activeExercise)}
+                    accessibilityLabel={`Form demo for ${activeExercise.name}`}
+                    icon={<Ionicons name="play-circle-outline" size={22} color={COLORS.coral} />}
+                  />
+                  <NeuCircleButton
                     onPress={() => {
                       setActiveExercise(null);
                       setActiveSessionId(null);
@@ -761,6 +780,12 @@ export default function WorkoutsScreen({
           }}
           ItemSeparatorComponent={() => <View style={{ height: 10 }} />}
         />
+
+        <ExerciseFormModal
+          visible={Boolean(demoExercise)}
+          exercise={demoExercise}
+          onClose={() => setDemoExercise(null)}
+        />
       </Wrapper>
     );
   }
@@ -777,6 +802,15 @@ export default function WorkoutsScreen({
                   {exercises.length || 42} exercises · Progressive Overload
                 </Text>
               </View>
+            </View>
+          ) : null}
+
+          {isOffline ? (
+            <View style={styles.offlinePill}>
+              <Ionicons name="cloud-offline-outline" size={14} color={COLORS.amber} />
+              <Text style={styles.offlinePillText}>
+                Offline mode · Cached catalog ready
+              </Text>
             </View>
           ) : null}
 
@@ -887,7 +921,9 @@ export default function WorkoutsScreen({
         ) : isError ? (
           <FloatingCard style={styles.stateCard}>
             <Text style={styles.errorText}>
-              {error?.message || 'Could not load exercise library.'}
+              {String(error?.message || '').includes('Exception')
+                ? 'Offline · Using local exercise catalog.'
+                : error?.message || 'Could not load exercise library.'}
             </Text>
             <GradientPillButton title="Retry" onPress={refetch} />
           </FloatingCard>
@@ -923,6 +959,18 @@ export default function WorkoutsScreen({
                         <Text style={styles.overloadInline}>{hint.label}</Text>
                       ) : null}
                     </View>
+                    <Pressable
+                      onPress={(e) => {
+                        e?.stopPropagation?.();
+                        setDemoExercise(item);
+                      }}
+                      hitSlop={6}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Form demo for ${item.name}`}
+                      style={styles.demoIconBtn}
+                    >
+                      <Ionicons name="play-circle-outline" size={22} color={COLORS.coral} />
+                    </Pressable>
                     <Ionicons name="chevron-forward" size={18} color={COLORS.coral} />
                   </View>
                 </FloatingCard>
@@ -1025,6 +1073,13 @@ export default function WorkoutsScreen({
           </Pressable>
         </Pressable>
       </Modal>
+
+      <ExerciseFormModal
+        visible={Boolean(demoExercise)}
+        exercise={demoExercise}
+        onClose={() => setDemoExercise(null)}
+        onStartWorkout={(ex) => handleStartSession(ex)}
+      />
     </Wrapper>
   );
 }
@@ -1057,6 +1112,28 @@ const styles = StyleSheet.create({
   },
   searchBox: {
     marginBottom: 10,
+  },
+  offlinePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 6,
+    backgroundColor: COLORS.navy,
+    borderRadius: RADII.pill,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    marginBottom: 8,
+  },
+  offlinePillText: {
+    color: COLORS.textOnNavy,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  demoIconBtn: {
+    minWidth: 48,
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   filterRow: {
     gap: 8,

@@ -18,6 +18,7 @@ import { CameraView, useCameraPermissions } from 'expo-camera';
 import { apiFetch, ensureGuestSession } from '../config/api';
 import { getLocalDateKey } from '../utils/dateUtils';
 import { OFFLINE_INDIAN_FOODS } from '../utils/offlineFoods';
+import { getCachedBarcode, saveCachedBarcode } from '../utils/storage';
 import {
   FloatingCard,
   GradientPillButton,
@@ -52,6 +53,65 @@ const HOUSEHOLD_PORTIONS = [
   { key: '150g', label: '150 g', grams: 150 },
   { key: 'egg', label: '1 whole egg', grams: 50 },
 ];
+
+function parseServingGrams(raw) {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return raw;
+  const str = String(raw || '');
+  const match = str.match(/(\d+(?:\.\d+)?)\s*(g|ml)/i);
+  if (match) {
+    const val = Number(match[1]);
+    if (Number.isFinite(val) && val > 0) return val;
+  }
+  const num = Number(str);
+  return Number.isFinite(num) && num > 0 ? num : 100;
+}
+
+async function lookupOpenFoodFactsDirect(code) {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 8000) : null;
+  try {
+    const resp = await fetch(
+      `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(code)}.json`,
+      {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: controller ? controller.signal : undefined,
+      }
+    );
+    if (!resp.ok) {
+      if (resp.status === 404) return { notFound: true };
+      return null;
+    }
+    const json = await resp.json();
+    if (!json || json.status !== 1 || !json.product) {
+      return { notFound: true };
+    }
+    const p = json.product;
+    const n = p.nutriments || {};
+    const kcalRaw =
+      n['energy-kcal_100g'] ??
+      n['energy-kcal'] ??
+      (Number.isFinite(Number(n.energy_100g)) ? Number(n.energy_100g) / 4.184 : 0);
+    const product = {
+      id: 0,
+      name: (p.product_name || p.product_name_en || p.brands || `Product ${code}`).trim(),
+      brand: (p.brands || '').trim(),
+      barcode: code,
+      caloriesPer100g: Math.max(0, Math.round(Number(kcalRaw) || 0)),
+      proteinPer100g: Math.max(0, Math.round(Number(n.proteins_100g ?? n.proteins ?? 0) || 0)),
+      carbsPer100g: Math.max(0, Math.round(Number(n.carbohydrates_100g ?? n.carbohydrates ?? 0) || 0)),
+      fatPer100g: Math.max(0, Math.round(Number(n.fat_100g ?? n.fat ?? 0) || 0)),
+      servingSizeDefault: parseServingGrams(p.serving_quantity || p.serving_size),
+      category: 'openfoodfacts',
+      source: 'openfoodfacts',
+      isExternal: true,
+      cached: true,
+    };
+    return { product };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 function buildOfflinePhotoFallback(mealType, hintText) {
   const cleanList = OFFLINE_INDIAN_FOODS.filter((f) => {
@@ -180,8 +240,9 @@ export default function FoodScannerModal({
     try {
       await ensureGuestSession();
       const data = await apiFetch(`/foods/barcode/${encodeURIComponent(code)}`, {
-        timeoutMs: 8000,
+        timeoutMs: 6000,
       });
+      await saveCachedBarcode(code, data).catch(() => {});
       setBarcodeProduct(data);
       setPortionMultiplier('1x');
       setCustomBarcodeGrams('');
@@ -193,9 +254,40 @@ export default function FoodScannerModal({
         setManualPro('');
         setManualCarb('');
         setManualFat('');
-      } else {
-        setBarcodeError(err?.message || 'Unable to look up barcode right now.');
+        return;
       }
+
+      const cached = await getCachedBarcode(code).catch(() => null);
+      if (cached) {
+        setBarcodeProduct(cached);
+        setPortionMultiplier('1x');
+        setCustomBarcodeGrams('');
+        return;
+      }
+
+      try {
+        const direct = await lookupOpenFoodFactsDirect(code);
+        if (direct?.product) {
+          await saveCachedBarcode(code, direct.product).catch(() => {});
+          setBarcodeProduct(direct.product);
+          setPortionMultiplier('1x');
+          setCustomBarcodeGrams('');
+          return;
+        }
+        if (direct?.notFound) {
+          setNotFoundBarcode(code);
+          setManualName('');
+          setManualCal('');
+          setManualPro('');
+          setManualCarb('');
+          setManualFat('');
+          return;
+        }
+      } catch {
+        // Direct Open Food Facts also unreachable (completely offline)
+      }
+
+      setBarcodeError('Offline and barcode is not cached yet. Enter macros manually below or retry on 5G.');
     } finally {
       setLookingUp(false);
     }
@@ -282,6 +374,7 @@ export default function FoodScannerModal({
           isVegetarian: true,
         }),
       });
+      await saveCachedBarcode(notFoundBarcode, created).catch(() => {});
       await apiFetch('/nutrition/logs', {
         method: 'POST',
         body: JSON.stringify({
@@ -294,7 +387,28 @@ export default function FoodScannerModal({
       if (onLogged) onLogged();
       onClose();
     } catch (err) {
-      setBarcodeError(err?.message || 'Could not save barcode item.');
+      if (err?.status && err.status < 500) {
+        setBarcodeError(err?.message || 'Could not save barcode item.');
+        return;
+      }
+      const offlineEntry = {
+        id: 0,
+        name: trimmed,
+        barcode: notFoundBarcode,
+        category: 'ingredient',
+        caloriesPer100g: cal,
+        proteinPer100g: pro,
+        carbsPer100g: carb,
+        fatPer100g: fat,
+        servingSizeDefault: 100,
+        isExternal: true,
+        source: 'offline',
+      };
+      await saveCachedBarcode(notFoundBarcode, offlineEntry).catch(() => {});
+      if (onOfflineLog) {
+        onOfflineLog({ ...offlineEntry, mealName, portionSize: 100 });
+      }
+      onClose();
     } finally {
       setLoggingBarcode(false);
     }

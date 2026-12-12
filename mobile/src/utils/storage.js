@@ -4,12 +4,16 @@ import * as SecureStore from 'expo-secure-store';
 import { getLocalDateKey } from './dateUtils';
 
 const ONBOARDING_KEY = 'fitforge_onboarding_profile';
+const AUTH_TOKEN_KEY = 'fitforge_auth_token';
+const AUTH_USER_KEY = 'fitforge_auth_user';
 const WATER_KEY_PREFIX = 'fitforge_daily_water_ml_';
 const WATER_PENDING_KEY_PREFIX = 'fitforge_daily_water_pending_';
 const STEPS_KEY_PREFIX = 'fitforge_daily_steps_';
 const HW_STEP_BASELINE_PREFIX = 'fitforge_hw_step_baseline_';
+const CACHED_KEY_PREFIX = 'fitforge_cached_';
 const CACHED_EXERCISES_KEY = 'fitforge_cached_exercises';
 const CACHED_FOODS_KEY = 'fitforge_cached_foods';
+const CACHED_BARCODES_KEY = 'fitforge_cached_barcodes';
 const OFFLINE_SET_QUEUE_KEY = 'fitforge_offline_set_queue';
 
 const webMemoryTokens = new Map();
@@ -19,6 +23,9 @@ export async function setStoredToken(key, value) {
     return;
   }
   const serialized = String(value);
+  if (key === 'accessToken') {
+    await AsyncStorage.setItem(AUTH_TOKEN_KEY, serialized);
+  }
   if (Platform.OS === 'web') {
     webMemoryTokens.set(key, serialized);
     await AsyncStorage.setItem(key, serialized);
@@ -32,22 +39,70 @@ export async function getStoredToken(key) {
     if (webMemoryTokens.has(key)) {
       return webMemoryTokens.get(key);
     }
-    const stored = await AsyncStorage.getItem(key);
+    let stored = await AsyncStorage.getItem(key);
+    if (stored === null && key === 'accessToken') {
+      stored = await AsyncStorage.getItem(AUTH_TOKEN_KEY);
+    }
     if (stored !== null) {
       webMemoryTokens.set(key, stored);
     }
     return stored;
   }
-  return SecureStore.getItemAsync(key);
+  const secure = await SecureStore.getItemAsync(key);
+  if (secure !== null) {
+    return secure;
+  }
+  if (key === 'accessToken') {
+    return AsyncStorage.getItem(AUTH_TOKEN_KEY);
+  }
+  return null;
 }
 
 export async function removeStoredToken(key) {
+  if (key === 'accessToken') {
+    await AsyncStorage.removeItem(AUTH_TOKEN_KEY);
+  }
   if (Platform.OS === 'web') {
     webMemoryTokens.delete(key);
     await AsyncStorage.removeItem(key);
     return;
   }
   await SecureStore.deleteItemAsync(key);
+}
+
+export async function saveAuthSession(token, user, refreshToken = null) {
+  if (token) {
+    await setStoredToken('accessToken', token);
+  }
+  if (refreshToken) {
+    await setStoredToken('refreshToken', refreshToken);
+  }
+  if (user && typeof user === 'object') {
+    const serialized = JSON.stringify(user);
+    await Promise.all([
+      AsyncStorage.setItem(AUTH_USER_KEY, serialized),
+      AsyncStorage.setItem('user', serialized),
+    ]);
+  }
+}
+
+export async function getAuthSession() {
+  const [token, rawAuthUser, rawLegacyUser] = await Promise.all([
+    getStoredToken('accessToken'),
+    AsyncStorage.getItem(AUTH_USER_KEY),
+    AsyncStorage.getItem('user'),
+  ]);
+  if (!token) return null;
+  let user = null;
+  const rawUser = rawAuthUser || rawLegacyUser;
+  if (rawUser) {
+    try {
+      user = JSON.parse(rawUser);
+    } catch {
+      user = null;
+    }
+  }
+  return { token, user };
 }
 
 export async function saveOnboardingProfile(profile) {
@@ -172,6 +227,37 @@ export async function saveCachedFoods(foods) {
   await AsyncStorage.setItem(CACHED_FOODS_KEY, JSON.stringify(foods));
 }
 
+export async function getCachedBarcodes() {
+  const raw = await AsyncStorage.getItem(CACHED_BARCODES_KEY);
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export async function getCachedBarcode(barcode) {
+  const code = String(barcode || '').trim();
+  if (!code) return null;
+  const map = await getCachedBarcodes();
+  return map[code] || null;
+}
+
+export async function saveCachedBarcode(barcode, product) {
+  const code = String(barcode || '').trim();
+  if (!code || !product || typeof product !== 'object') return;
+  const current = await getCachedBarcodes();
+  const keys = Object.keys(current).filter((k) => k !== code);
+  const trimmed = {};
+  keys.slice(-99).forEach((k) => {
+    trimmed[k] = current[k];
+  });
+  trimmed[code] = { ...product, barcode: code, cached: true };
+  await AsyncStorage.setItem(CACHED_BARCODES_KEY, JSON.stringify(trimmed));
+}
+
 export async function getQueuedWorkoutSets() {
   const raw = await AsyncStorage.getItem(OFFLINE_SET_QUEUE_KEY);
   if (!raw) return [];
@@ -204,9 +290,14 @@ export async function clearAllSessionStorage() {
     removeStoredToken('refreshToken'),
     removeStoredToken('fitforge_guest_device_id'),
     removeStoredToken('fitforge_guest_creds'),
+    AsyncStorage.removeItem(AUTH_TOKEN_KEY),
+    AsyncStorage.removeItem(AUTH_USER_KEY),
     AsyncStorage.removeItem('user'),
     AsyncStorage.removeItem(ONBOARDING_KEY),
     AsyncStorage.removeItem(OFFLINE_SET_QUEUE_KEY),
+    AsyncStorage.removeItem(CACHED_EXERCISES_KEY),
+    AsyncStorage.removeItem(CACHED_FOODS_KEY),
+    AsyncStorage.removeItem(CACHED_BARCODES_KEY),
   ]);
 
   try {
@@ -216,7 +307,8 @@ export async function clearAllSessionStorage() {
         k.startsWith(STEPS_KEY_PREFIX) ||
         k.startsWith(HW_STEP_BASELINE_PREFIX) ||
         k.startsWith(WATER_KEY_PREFIX) ||
-        k.startsWith(WATER_PENDING_KEY_PREFIX)
+        k.startsWith(WATER_PENDING_KEY_PREFIX) ||
+        k.startsWith(CACHED_KEY_PREFIX)
     );
     if (scopedKeys.length > 0) {
       await AsyncStorage.multiRemove(scopedKeys);

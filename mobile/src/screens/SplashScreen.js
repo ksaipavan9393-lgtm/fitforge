@@ -2,7 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { Animated, StyleSheet, Text } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import { getOnboardingProfile, getStoredToken } from '../utils/storage';
+import { getAuthSession, getOnboardingProfile } from '../utils/storage';
 import { COLORS, NAVY_SHADOW } from '../theme/tokens';
 
 export default function SplashScreen({ navigation }) {
@@ -26,13 +26,13 @@ export default function SplashScreen({ navigation }) {
     let cancelled = false;
     const timer = setTimeout(async () => {
       try {
-        const [token, profile] = await Promise.all([
-          getStoredToken('accessToken'),
+        const [session, profile] = await Promise.all([
+          getAuthSession(),
           getOnboardingProfile(),
         ]);
         if (cancelled) return;
-        if (!token) {
-          navigation.replace('Welcome');
+        if (!session?.token) {
+          navigation.replace('Login');
         } else if (!profile?.completed) {
           navigation.replace('OnboardingStep1');
         } else {
@@ -40,7 +40,7 @@ export default function SplashScreen({ navigation }) {
         }
       } catch {
         if (!cancelled) {
-          navigation.replace('Welcome');
+          navigation.replace('Login');
         }
       }
     }, 800);

@@ -7,6 +7,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { apiFetch, deleteAccount } from '../config/api';
 import {
   clearAllSessionStorage,
+  getAuthSession,
   getStoredToken,
 } from '../utils/storage';
 import { useFitForgeStore } from '../store/onboardingStore';
@@ -44,9 +45,9 @@ export default function ProfileScreen({ navigation }) {
     let mounted = true;
     (async () => {
       try {
-        const cached = await AsyncStorage.getItem('user');
-        if (cached && mounted) {
-          setUser(JSON.parse(cached));
+        const session = await getAuthSession();
+        if (session?.user && mounted) {
+          setUser(session.user);
         }
         const remote = await apiFetch('/profile');
         if (remote && remote.email && mounted) {
@@ -268,9 +269,14 @@ export default function ProfileScreen({ navigation }) {
           style={styles.logoutBtn}
           onPress={handleLogout}
           accessibilityRole="button"
-          accessibilityLabel={isSignedIn ? 'Sign Out' : 'Sign In'}
+          accessibilityLabel={isSignedIn ? 'Log Out' : 'Sign In'}
         >
-          <Text style={styles.logoutText}>{isSignedIn ? 'Sign Out' : 'Sign In'}</Text>
+          <Ionicons
+            name={isSignedIn ? 'log-out-outline' : 'log-in-outline'}
+            size={18}
+            color={COLORS.coral}
+          />
+          <Text style={styles.logoutText}>{isSignedIn ? 'Log Out' : 'Sign In'}</Text>
         </Pressable>
 
         <Pressable
@@ -538,6 +544,8 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   logoutBtn: {
+    flexDirection: 'row',
+    gap: 8,
     backgroundColor: COLORS.navy,
     borderRadius: RADII.pill,
     minHeight: 48,
