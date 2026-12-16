@@ -15,6 +15,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { apiFetch } from '../config/api';
 import { fetchExercisesCatalog, OFFLINE_EXERCISES } from '../utils/catalogCache';
+import { getCachedWorkoutSplits, saveCachedWorkoutSplits } from '../utils/storage';
 import ExerciseFormModal from '../components/ExerciseFormModal';
 import {
   FadeSlideSection,
@@ -92,11 +93,18 @@ export default function SplitPlannerScreen({
 
   const { data: splits = [], isLoading } = useQuery({
     queryKey: ['workoutSplits'],
+    retry: false,
     queryFn: async () => {
       try {
-        return await apiFetch('/workouts/splits');
-      } catch {
+        const res = await apiFetch('/workouts/splits', { timeoutMs: 5000 });
+        if (Array.isArray(res) && res.length > 0) {
+          saveCachedWorkoutSplits(res).catch(() => {});
+          return res;
+        }
         return [FALLBACK_PRESET];
+      } catch {
+        const cached = await getCachedWorkoutSplits().catch(() => []);
+        return cached.length > 0 ? cached : [FALLBACK_PRESET];
       }
     },
   });

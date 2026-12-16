@@ -14,6 +14,8 @@ const CACHED_KEY_PREFIX = 'fitforge_cached_';
 const CACHED_EXERCISES_KEY = 'fitforge_cached_exercises';
 const CACHED_FOODS_KEY = 'fitforge_cached_foods';
 const CACHED_BARCODES_KEY = 'fitforge_cached_barcodes';
+const CACHED_WORKOUT_SPLITS_KEY = 'fitforge_cached_workout_splits';
+const CACHED_HOME_SNAPSHOT_KEY = 'fitforge_cached_home_snapshot';
 const OFFLINE_SET_QUEUE_KEY = 'fitforge_offline_set_queue';
 
 const webMemoryTokens = new Map();
@@ -227,6 +229,40 @@ export async function saveCachedFoods(foods) {
   await AsyncStorage.setItem(CACHED_FOODS_KEY, JSON.stringify(foods));
 }
 
+export async function getCachedWorkoutSplits() {
+  const raw = await AsyncStorage.getItem(CACHED_WORKOUT_SPLITS_KEY);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function saveCachedWorkoutSplits(splits) {
+  if (!Array.isArray(splits) || splits.length === 0) return;
+  await AsyncStorage.setItem(CACHED_WORKOUT_SPLITS_KEY, JSON.stringify(splits));
+}
+
+export async function getCachedHomeSnapshot() {
+  const raw = await AsyncStorage.getItem(CACHED_HOME_SNAPSHOT_KEY);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveCachedHomeSnapshot(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return;
+  const existing = await getCachedHomeSnapshot();
+  const merged = { ...(existing || {}), ...snapshot };
+  await AsyncStorage.setItem(CACHED_HOME_SNAPSHOT_KEY, JSON.stringify(merged));
+}
+
 export async function getCachedBarcodes() {
   const raw = await AsyncStorage.getItem(CACHED_BARCODES_KEY);
   if (!raw) return {};
@@ -298,6 +334,8 @@ export async function clearAllSessionStorage() {
     AsyncStorage.removeItem(CACHED_EXERCISES_KEY),
     AsyncStorage.removeItem(CACHED_FOODS_KEY),
     AsyncStorage.removeItem(CACHED_BARCODES_KEY),
+    AsyncStorage.removeItem(CACHED_WORKOUT_SPLITS_KEY),
+    AsyncStorage.removeItem(CACHED_HOME_SNAPSHOT_KEY),
   ]);
 
   try {

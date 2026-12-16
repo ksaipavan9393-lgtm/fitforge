@@ -210,10 +210,14 @@ app.Run();
 
 static void LoadDotEnvFile()
 {
+    var cwd = Directory.GetCurrentDirectory();
     var candidates = new[]
     {
-        Path.Combine(Directory.GetCurrentDirectory(), ".env"),
-        Path.Combine(Directory.GetCurrentDirectory(), "..", "..", ".env")
+        Path.Combine(cwd, ".env"),
+        Path.Combine(cwd, "FitForge.API", ".env"),
+        Path.Combine(cwd, "backend", "FitForge.API", ".env"),
+        Path.Combine(AppContext.BaseDirectory, ".env"),
+        Path.Combine(cwd, "..", "..", ".env")
     };
 
     foreach (var path in candidates)
@@ -227,7 +231,7 @@ static void LoadDotEnvFile()
             if (sep <= 0) continue;
             var key = line[..sep].Trim();
             var value = line[(sep + 1)..].Trim().Trim('"');
-            if (!string.IsNullOrEmpty(key) && Environment.GetEnvironmentVariable(key) == null)
+            if (!string.IsNullOrEmpty(key) && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(key)))
             {
                 Environment.SetEnvironmentVariable(key, value);
             }

@@ -39,6 +39,7 @@ export default function ForgotPasswordScreen({ navigation }) {
     try {
       const res = await apiFetch('/auth/forgot-password', {
         method: 'POST',
+        timeoutMs: 15000,
         body: JSON.stringify({ email: email.trim() }),
       });
       setFeedback(

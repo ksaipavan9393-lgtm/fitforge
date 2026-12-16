@@ -27,6 +27,7 @@ import {
   getNetworkStatus,
   subscribeNetworkStatus,
 } from '../config/api';
+import { useNetworkBannerOffset } from '../components/NetworkBanner';
 import {
   FadeSlideSection,
   FloatingCard,
@@ -41,10 +42,14 @@ import { useFitForgeStore } from '../store/onboardingStore';
 import { calculateNutritionPlan } from '../utils/nutritionCalc';
 import { getLocalDateKey, getLocalDayShortName } from '../utils/dateUtils';
 import {
+  getCachedHomeSnapshot,
+  getCachedWorkoutSplits,
   getDailySteps,
   getDailyWater,
   getDailyWaterPending,
   getHardwareStepBaseline,
+  saveCachedHomeSnapshot,
+  saveCachedWorkoutSplits,
   saveDailySteps,
   saveDailyWater,
   saveDailyWaterPending,
@@ -82,10 +87,9 @@ export default function HomeScreen({ navigation }) {
   const [savingSteps, setSavingSteps] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [waterMutating, setWaterMutating] = useState(false);
-  const [bannerVisible, setBannerVisible] = useState(() => {
-    const st = getNetworkStatus();
-    return Boolean(st.isOffline || st.queuedCount > 0);
-  });
+  const [loading, setLoading] = useState(true);
+  const [cachedSnapshot, setCachedSnapshot] = useState(null);
+  const bannerOffset = useNetworkBannerOffset();
   const syncTimerRef = useRef(null);
   const subscriptionRef = useRef(null);
   const sessionBaseRef = useRef(0);
@@ -103,7 +107,9 @@ export default function HomeScreen({ navigation }) {
 
   useEffect(() => {
     return subscribeNetworkStatus((st) => {
-      setBannerVisible(Boolean(st?.isOffline || st?.queuedCount > 0));
+      if (st?.isOffline) {
+        setLoading(false);
+      }
     });
   }, []);
 
@@ -340,20 +346,41 @@ export default function HomeScreen({ navigation }) {
 
   const { data: splits = [], isLoading: loadingSplits } = useQuery({
     queryKey: ['workoutSplits'],
+    retry: false,
     queryFn: async () => {
       try {
-        return await apiFetch('/workouts/splits');
+        const res = await apiFetch('/workouts/splits', { timeoutMs: 5000 });
+        if (Array.isArray(res) && res.length > 0) {
+          saveCachedWorkoutSplits(res).catch(() => {});
+        }
+        return Array.isArray(res) ? res : [];
       } catch {
-        return [];
+        const cached = await getCachedWorkoutSplits().catch(() => []);
+        return cached;
+      } finally {
+        setLoading(false);
       }
     },
   });
 
   const { data: serverFoodLogs } = useQuery({
     queryKey: ['nutritionLogs', today],
+    retry: false,
     queryFn: async () => {
       try {
-        return await apiFetch(`/nutrition/logs?date=${today}`);
+        const res = await apiFetch(`/nutrition/logs?date=${today}`, { timeoutMs: 5000 });
+        if (res && typeof res.totalCalories === 'number') {
+          const snap = {
+            date: today,
+            calories: res.totalCalories || 0,
+            protein: res.totalProtein || 0,
+            carbs: res.totalCarbs || 0,
+            fat: res.totalFat || 0,
+          };
+          setCachedSnapshot((prev) => ({ ...(prev || {}), ...snap }));
+          saveCachedHomeSnapshot(snap).catch(() => {});
+        }
+        return res;
       } catch {
         return null;
       }
@@ -362,9 +389,10 @@ export default function HomeScreen({ navigation }) {
 
   const { data: serverWater } = useQuery({
     queryKey: ['waterLogs', today],
+    retry: false,
     queryFn: async () => {
       try {
-        const res = await apiFetch(`/nutrition/water?date=${today}`);
+        const res = await apiFetch(`/nutrition/water?date=${today}`, { timeoutMs: 5000 });
         if (typeof res?.totalMl === 'number') {
           const [cachedWater, pendingSync] = await Promise.all([
             getDailyWater(today),
@@ -375,6 +403,7 @@ export default function HomeScreen({ navigation }) {
             try {
               const reconciled = await apiFetch('/nutrition/water', {
                 method: 'POST',
+                timeoutMs: 5000,
                 body: JSON.stringify({ amountMl: delta, date: today }),
               });
               const finalMl = typeof reconciled?.totalMl === 'number' ? reconciled.totalMl : cachedWater;
@@ -402,9 +431,10 @@ export default function HomeScreen({ navigation }) {
 
   const { data: serverSteps } = useQuery({
     queryKey: ['dailySteps', today],
+    retry: false,
     queryFn: async () => {
       try {
-        const res = await apiFetch(`/activity/steps?date=${today}`);
+        const res = await apiFetch(`/activity/steps?date=${today}`, { timeoutMs: 5000 });
         if (typeof res?.steps === 'number') {
           const cached = await getDailySteps(today);
           const best = Math.max(cached, res.steps);
@@ -414,6 +444,7 @@ export default function HomeScreen({ navigation }) {
             try {
               const synced = await apiFetch('/activity/steps', {
                 method: 'POST',
+                timeoutMs: 5000,
                 body: JSON.stringify({ steps: cached, date: today }),
               });
               if (synced) return synced;
@@ -431,9 +462,19 @@ export default function HomeScreen({ navigation }) {
 
   const { data: weightSummary } = useQuery({
     queryKey: ['measurements', 'weight'],
+    retry: false,
     queryFn: async () => {
       try {
-        return await apiFetch('/measurements?type=weight&limit=14');
+        const res = await apiFetch('/measurements?type=weight&limit=14', { timeoutMs: 5000 });
+        if (res && (res.latestWeightKg !== undefined || res.targetWeightKg !== undefined)) {
+          const snap = {
+            latestWeightKg: res.latestWeightKg ?? null,
+            targetWeightKg: res.targetWeightKg ?? null,
+          };
+          setCachedSnapshot((prev) => ({ ...(prev || {}), ...snap }));
+          saveCachedHomeSnapshot(snap).catch(() => {});
+        }
+        return res;
       } catch {
         return null;
       }
@@ -504,8 +545,44 @@ export default function HomeScreen({ navigation }) {
 
   useEffect(() => {
     let mounted = true;
+    const offlineGuard = setTimeout(() => {
+      if (mounted) setLoading(false);
+    }, 2500);
 
     (async () => {
+      try {
+        const [cachedSplits, snap, persisted, cachedWater] = await Promise.all([
+          getCachedWorkoutSplits().catch(() => []),
+          getCachedHomeSnapshot().catch(() => null),
+          getDailySteps(today).catch(() => 0),
+          getDailyWater(today).catch(() => 0),
+        ]);
+        if (mounted) {
+          if (Array.isArray(cachedSplits) && cachedSplits.length > 0) {
+            const existing = queryClient.getQueryData(['workoutSplits']);
+            if (!Array.isArray(existing) || existing.length === 0) {
+              queryClient.setQueryData(['workoutSplits'], cachedSplits);
+            }
+          }
+          if (snap) {
+            setCachedSnapshot(snap);
+          }
+          if (persisted > 0) {
+            setLocalSteps((prev) => Math.max(prev, persisted));
+          }
+          if (cachedWater > 0) {
+            setWaterMl(cachedWater);
+          }
+          if (getNetworkStatus().isOffline || snap || cachedSplits.length > 0) {
+            setLoading(false);
+          }
+        }
+      } finally {
+        if (mounted) {
+          setLoading(false);
+        }
+      }
+
       const hadProvisioned = await ensureGuestSession();
       if (hadProvisioned && mounted) {
         queryClient.invalidateQueries({ queryKey: ['workoutSplits'] });
@@ -513,21 +590,18 @@ export default function HomeScreen({ navigation }) {
         queryClient.invalidateQueries({ queryKey: ['measurements', 'weight'] });
       }
 
-      const persisted = await getDailySteps(today);
-      if (mounted && persisted > 0) {
-        setLocalSteps((prev) => Math.max(prev, persisted));
-      }
-
       if (Platform.OS === 'web') {
         if (mounted) setPedometerStatus('sensor-web');
         return;
       }
 
-      await startLivePedometer(() => mounted, persisted);
+      const latestPersisted = await getDailySteps(today).catch(() => 0);
+      await startLivePedometer(() => mounted, latestPersisted);
     })();
 
     return () => {
       mounted = false;
+      clearTimeout(offlineGuard);
       if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
       if (subscriptionRef.current && typeof subscriptionRef.current.remove === 'function') {
         subscriptionRef.current.remove();
@@ -600,22 +674,27 @@ export default function HomeScreen({ navigation }) {
         return {
           calories: acc.calories + Math.round((item.caloriesPer100g || 0) * factor),
           protein: acc.protein + Math.round((item.proteinPer100g || 0) * factor),
+          carbs: acc.carbs + Math.round((item.carbsPer100g || 0) * factor),
+          fat: acc.fat + Math.round((item.fatPer100g || 0) * factor),
         };
       },
-      { calories: 0, protein: 0 }
+      { calories: 0, protein: 0, carbs: 0, fat: 0 }
     );
   }, [loggedFoods]);
 
-  useEffect(() => {
-    getDailyWater(today).then((cached) => {
-      if (cached > 0) {
-        setWaterMl(cached);
-      }
-    });
-  }, [today, setWaterMl]);
-
-  const totalCalories = serverFoodLogs ? serverFoodLogs.totalCalories : localTotals.calories;
-  const totalProtein = serverFoodLogs ? serverFoodLogs.totalProtein : localTotals.protein;
+  const snapToday = cachedSnapshot?.date === today ? cachedSnapshot : null;
+  const totalCalories = serverFoodLogs
+    ? serverFoodLogs.totalCalories || 0
+    : (snapToday?.calories || 0) + localTotals.calories;
+  const totalProtein = serverFoodLogs
+    ? serverFoodLogs.totalProtein || 0
+    : (snapToday?.protein || 0) + localTotals.protein;
+  const totalCarbs = serverFoodLogs
+    ? serverFoodLogs.totalCarbs || 0
+    : (snapToday?.carbs || 0) + localTotals.carbs;
+  const totalFat = serverFoodLogs
+    ? serverFoodLogs.totalFat || 0
+    : (snapToday?.fat || 0) + localTotals.fat;
   const displayWaterMl = waterMl > 0
     ? waterMl
     : typeof serverWater?.totalMl === 'number'
@@ -625,8 +704,8 @@ export default function HomeScreen({ navigation }) {
     ? Math.max(serverSteps.steps, localSteps)
     : localSteps;
 
-  const currentWeightKg = weightSummary?.latestWeightKg ?? plan.weightKg ?? 74;
-  const targetWeightKg = weightSummary?.targetWeightKg ?? plan.targetWeightKg ?? 70;
+  const currentWeightKg = weightSummary?.latestWeightKg ?? cachedSnapshot?.latestWeightKg ?? plan.weightKg ?? 0;
+  const targetWeightKg = weightSummary?.targetWeightKg ?? cachedSnapshot?.targetWeightKg ?? plan.targetWeightKg ?? 0;
 
   const calorieProgress = Math.min(1, totalCalories / Math.max(1, plan.dailyCalories));
   const stepProgress = Math.min(1, displaySteps / STEP_GOAL);
@@ -721,74 +800,75 @@ export default function HomeScreen({ navigation }) {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      <ScrollView
-        contentContainerStyle={[
-          styles.scrollContent,
-          {
-            paddingTop: bannerVisible ? SCREEN_PAD + 58 : SCREEN_PAD,
-            paddingBottom: Math.max(insets.bottom + 156, 168),
-          },
-        ]}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={handleRefresh}
-            colors={[COLORS.coral]}
-            tintColor={COLORS.coral}
-          />
-        }
-        showsVerticalScrollIndicator={false}
-      >
-        <View style={styles.topBar}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.greeting} numberOfLines={2}>
-              {getGreetingPrefix()}, {firstName}
-            </Text>
-            <Text style={styles.dateSubtitle}>{new Date().toDateString()}</Text>
+      <View style={{ flex: 1, paddingTop: bannerOffset }}>
+        <ScrollView
+          contentContainerStyle={[
+            styles.scrollContent,
+            {
+              paddingTop: SCREEN_PAD,
+              paddingBottom: Math.max(insets.bottom + 156, 168),
+            },
+          ]}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={handleRefresh}
+              colors={[COLORS.coral]}
+              tintColor={COLORS.coral}
+            />
+          }
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={styles.topBar}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.greeting} numberOfLines={2}>
+                {getGreetingPrefix()}, {firstName}
+              </Text>
+              <Text style={styles.dateSubtitle}>{new Date().toDateString()}</Text>
+            </View>
+            <NeuCircleButton
+              size={48}
+              onPress={() => navigation.getParent()?.navigate('Profile') || navigation.navigate('Profile')}
+              accessibilityLabel="Open profile and settings"
+              icon={<Ionicons name="settings-outline" size={20} color={COLORS.textPrimary} />}
+            />
           </View>
-          <NeuCircleButton
-            size={48}
-            onPress={() => navigation.getParent()?.navigate('Profile') || navigation.navigate('Profile')}
-            accessibilityLabel="Open profile and settings"
-            icon={<Ionicons name="settings-outline" size={20} color={COLORS.textPrimary} />}
-          />
-        </View>
 
-        {loadingSplits && splits.length === 0 ? (
-          <HomeSkeleton />
-        ) : (
-          <>
-            <FadeSlideSection delay={0}>
-              <HeroFloatingCard animated style={styles.heroCard}>
-                <View style={styles.heroTopRow}>
-                  <View style={styles.heroBadge}>
-                    <Ionicons name="barbell-outline" size={14} color={COLORS.amber} />
-                    <Text style={styles.heroBadgeText} maxFontSizeMultiplier={1.45}>
-                      {activeSplit?.name || '5-Day Hybrid Split'}
+          {loading && loadingSplits && splits.length === 0 && !bannerOffset ? (
+            <HomeSkeleton />
+          ) : (
+            <>
+              <FadeSlideSection delay={0}>
+                <HeroFloatingCard animated style={styles.heroCard}>
+                  <View style={styles.heroTopRow}>
+                    <View style={styles.heroBadge}>
+                      <Ionicons name="barbell-outline" size={14} color={COLORS.amber} />
+                      <Text style={styles.heroBadgeText} maxFontSizeMultiplier={1.45}>
+                        {activeSplit?.name || '5-Day Hybrid Split'}
+                      </Text>
+                    </View>
+                    <Text style={styles.heroGoalTag} maxFontSizeMultiplier={1.45}>
+                      {plan.goalLabel}
                     </Text>
                   </View>
-                  <Text style={styles.heroGoalTag} maxFontSizeMultiplier={1.45}>
-                    {plan.goalLabel}
+
+                  <Text style={styles.heroDayTitle} numberOfLines={2}>
+                    {todaySplitDay?.dayName || todayShort} ·{' '}
+                    {todaySplitDay?.isRestDay
+                      ? 'Active Recovery'
+                      : todaySplitDay?.focus || 'Training'}
                   </Text>
-                </View>
 
-                <Text style={styles.heroDayTitle} numberOfLines={2}>
-                  {todaySplitDay?.dayName || todayShort} ·{' '}
-                  {todaySplitDay?.isRestDay
-                    ? 'Active Recovery'
-                    : todaySplitDay?.focus || 'Training'}
-                </Text>
-
-                <Text style={styles.heroPreview} numberOfLines={3}>
-                  {todaySplitDay?.isRestDay
-                    ? `Target ${STEP_GOAL.toLocaleString()} recovery steps & hit ${plan.proteinGrams}g protein today.`
-                    : (todaySplitDay?.exercises || []).length > 0
-                      ? `${todaySplitDay.exercises.length} exercises: ${todaySplitDay.exercises
-                          .slice(0, 3)
-                          .map((e) => e.exerciseName)
-                          .join(', ')}`
-                      : 'Tap below to load your exercises and track live sets.'}
-                </Text>
+                  <Text style={styles.heroPreview} numberOfLines={3}>
+                    {todaySplitDay?.isRestDay
+                      ? `Target ${STEP_GOAL.toLocaleString()} recovery steps & hit ${plan.proteinGrams}g protein today.`
+                      : (todaySplitDay?.exercises || []).length > 0
+                        ? `${todaySplitDay.exercises.length} exercises: ${todaySplitDay.exercises
+                            .slice(0, 3)
+                            .map((e) => e.exerciseName)
+                            .join(', ')}`
+                        : cachedSnapshot?.recentWorkoutSummary || 'Tap below to load your exercises and track live sets.'}
+                  </Text>
 
                 <GradientPillButton
                   title={todaySplitDay?.isRestDay ? 'Open Train Hub' : 'Start Workout'}
@@ -831,10 +911,12 @@ export default function HomeScreen({ navigation }) {
                   </Text>
                   <Text
                     style={styles.subMetric}
-                    numberOfLines={2}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.75}
                     maxFontSizeMultiplier={1.4}
                   >
-                    Protein: {totalProtein}g / {plan.proteinGrams}g
+                    P {totalProtein}g · C {totalCarbs}g · F {totalFat}g
                   </Text>
                 </FloatingCard>
 
@@ -1013,6 +1095,7 @@ export default function HomeScreen({ navigation }) {
           </>
         )}
       </ScrollView>
+      </View>
 
       <Modal
         visible={stepModalOpen}

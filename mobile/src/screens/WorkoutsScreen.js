@@ -23,7 +23,7 @@ import {
   subscribeNetworkStatus,
 } from '../config/api';
 import { fetchExercisesCatalog, OFFLINE_EXERCISES } from '../utils/catalogCache';
-import { enqueueWorkoutSet, getQueuedWorkoutSets } from '../utils/storage';
+import { enqueueWorkoutSet, getQueuedWorkoutSets, saveCachedHomeSnapshot } from '../utils/storage';
 import ExerciseFormModal from '../components/ExerciseFormModal';
 import {
   FadeSlideSection,
@@ -508,6 +508,8 @@ export default function WorkoutsScreen({
           prCount: sets.filter((s) => s.isPR).length,
         });
       }
+      const summaryText = `${activeExercise?.name || 'Workout'} · ${sets.length} set(s)`;
+      saveCachedHomeSnapshot({ recentWorkoutSummary: `Last workout: ${summaryText}` }).catch(() => {});
       triggerSuccess();
     } catch {
       const vol = sets.reduce((sum, s) => sum + s.weightKg * s.reps, 0);
@@ -518,6 +520,9 @@ export default function WorkoutsScreen({
         totalVolume: Math.round(vol),
         prCount: sets.filter((s) => s.isPR).length,
       });
+      saveCachedHomeSnapshot({
+        recentWorkoutSummary: `Last workout: ${activeExercise?.name || 'Workout'} · ${sets.length} set(s)`,
+      }).catch(() => {});
     } finally {
       setCompletingSession(false);
       setActiveExercise(null);
@@ -940,30 +945,30 @@ export default function WorkoutsScreen({
               const badge = BADGE_LETTERS[index % BADGE_LETTERS.length];
               const hint = getOverloadHint(item.id, item._queueItem || null);
               return (
-                <FloatingCard
-                  onPress={() => handleStartSession(item)}
-                  accessibilityLabel={`Start ${item.name} workout`}
-                  style={styles.exerciseCard}
-                >
+                <FloatingCard style={styles.exerciseCard}>
                   <View style={styles.exerciseRow}>
-                    <LinearGradient colors={COLORS.gradient} style={styles.badgeCircle}>
-                      <Text style={styles.badgeText}>{badge}</Text>
-                    </LinearGradient>
-                    <View style={styles.exerciseInfo}>
-                      <Text style={styles.exerciseName}>{item.name}</Text>
-                      <Text style={styles.exerciseMeta}>
-                        {item.category} · {item.difficulty || 'intermediate'} ·{' '}
-                        {item.equipment || 'bodyweight'}
-                      </Text>
-                      {hint ? (
-                        <Text style={styles.overloadInline}>{hint.label}</Text>
-                      ) : null}
-                    </View>
                     <Pressable
-                      onPress={(e) => {
-                        e?.stopPropagation?.();
-                        setDemoExercise(item);
-                      }}
+                      onPress={() => handleStartSession(item)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Start ${item.name} workout`}
+                      style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12 }}
+                    >
+                      <LinearGradient colors={COLORS.gradient} style={styles.badgeCircle}>
+                        <Text style={styles.badgeText}>{badge}</Text>
+                      </LinearGradient>
+                      <View style={styles.exerciseInfo}>
+                        <Text style={styles.exerciseName}>{item.name}</Text>
+                        <Text style={styles.exerciseMeta}>
+                          {item.category} · {item.difficulty || 'intermediate'} ·{' '}
+                          {item.equipment || 'bodyweight'}
+                        </Text>
+                        {hint ? (
+                          <Text style={styles.overloadInline}>{hint.label}</Text>
+                        ) : null}
+                      </View>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => setDemoExercise(item)}
                       hitSlop={6}
                       accessibilityRole="button"
                       accessibilityLabel={`Form demo for ${item.name}`}
@@ -971,7 +976,15 @@ export default function WorkoutsScreen({
                     >
                       <Ionicons name="play-circle-outline" size={22} color={COLORS.coral} />
                     </Pressable>
-                    <Ionicons name="chevron-forward" size={18} color={COLORS.coral} />
+                    <Pressable
+                      onPress={() => handleStartSession(item)}
+                      hitSlop={6}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Open ${item.name}`}
+                      style={{ minWidth: 24, minHeight: 48, justifyContent: 'center', alignItems: 'center' }}
+                    >
+                      <Ionicons name="chevron-forward" size={18} color={COLORS.coral} />
+                    </Pressable>
                   </View>
                 </FloatingCard>
               );

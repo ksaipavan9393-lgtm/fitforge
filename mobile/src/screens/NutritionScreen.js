@@ -16,7 +16,12 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { apiFetch, ensureGuestSession } from '../config/api';
 import { fetchFoodsCatalog } from '../utils/catalogCache';
 import { getLocalDateKey } from '../utils/dateUtils';
-import { OFFLINE_INDIAN_FOODS } from '../utils/offlineFoods';
+import {
+  matchesFoodQuery,
+  normalizeSearchTokens,
+  OFFLINE_INDIAN_FOODS,
+} from '../utils/offlineFoods';
+import { useNetworkBannerOffset } from '../components/NetworkBanner';
 import {
   FadeSlideSection,
   FloatingCard,
@@ -68,6 +73,7 @@ const PORTION_OPTIONS = [
 
 export default function NutritionScreen() {
   const insets = useSafeAreaInsets();
+  const bannerOffset = useNetworkBannerOffset();
   const queryClient = useQueryClient();
   const today = getLocalDateKey();
   const [search, setSearch] = useState('');
@@ -142,19 +148,23 @@ export default function NutritionScreen() {
   });
 
   const filteredItems = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const tokenGroups = normalizeSearchTokens(search);
+    const trimmedLower = search.trim().toLowerCase();
 
     if (category === 'recipes') {
       return recipes
-        .filter((r) => !q || (r.name || '').toLowerCase().includes(q))
+        .filter((r) => matchesFoodQuery(r, tokenGroups))
         .map((r) => ({ ...r, isRecipe: true }));
     }
 
-    const seenNames = new Set((foods || []).map((f) => (f.name || '').toLowerCase()));
-    const combinedCatalog = [
-      ...(foods || []),
-      ...OFFLINE_INDIAN_FOODS.filter((off) => !seenNames.has((off.name || '').toLowerCase())),
-    ];
+    const seenNames = new Set();
+    const combinedCatalog = [];
+    [...(foods || []), ...(baseFoods || []), ...OFFLINE_INDIAN_FOODS].forEach((f) => {
+      const key = (f?.name || '').trim().toLowerCase();
+      if (!key || seenNames.has(key)) return;
+      seenNames.add(key);
+      combinedCatalog.push(f);
+    });
 
     const catalogMatches = combinedCatalog
       .filter((f) => {
@@ -162,25 +172,20 @@ export default function NutritionScreen() {
         const catMatch =
           category === 'all' ||
           (category === 'veg_fruit' ? c === 'vegetable' || c === 'fruit' : c === category) ||
-          (f.isExternal && q.length >= 3 && f.source === 'openfoodfacts');
-        const textMatch =
-          !q ||
-          (f.name || '').toLowerCase().includes(q) ||
-          (f.description || '').toLowerCase().includes(q) ||
-          c.includes(q);
-        return catMatch && textMatch;
+          (f.isExternal && trimmedLower.length >= 3 && f.source === 'openfoodfacts');
+        return catMatch && matchesFoodQuery(f, tokenGroups);
       })
       .map((f) => ({ ...f, isRecipe: false }));
 
     if (category === 'all' && recipes.length > 0) {
       const recipeMatches = recipes
-        .filter((r) => !q || (r.name || '').toLowerCase().includes(q))
+        .filter((r) => matchesFoodQuery(r, tokenGroups))
         .map((r) => ({ ...r, isRecipe: true }));
       return [...recipeMatches, ...catalogMatches];
     }
 
     return catalogMatches;
-  }, [foods, recipes, search, category]);
+  }, [foods, baseFoods, recipes, search, category]);
 
   const localTotals = useMemo(() => {
     return loggedFoods.reduce(
@@ -340,7 +345,7 @@ export default function NutritionScreen() {
     <SafeAreaView style={styles.container} edges={['top']}>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        style={{ flex: 1 }}
+        style={{ flex: 1, paddingTop: bannerOffset }}
       >
         <FlatList
           data={isLoading ? [] : filteredItems}

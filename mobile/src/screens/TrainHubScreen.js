@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
+import { useNetworkBannerOffset } from '../components/NetworkBanner';
 import WorkoutsScreen from './WorkoutsScreen';
 import SplitPlannerScreen from './SplitPlannerScreen';
 import ProgressScreen from './ProgressScreen';
@@ -14,6 +15,7 @@ const SUB_TABS = [
 ];
 
 export default function TrainHubScreen({ navigation, route }) {
+  const bannerOffset = useNetworkBannerOffset();
   const [activeSubTab, setActiveSubTab] = useState(route?.params?.subTab || 'log');
   const [queuedWorkout, setQueuedWorkout] = useState(null);
 
@@ -56,7 +58,7 @@ export default function TrainHubScreen({ navigation, route }) {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      <View style={styles.switcherWrap}>
+      <View style={[styles.switcherWrap, { paddingTop: 8 + bannerOffset }]}>
         <View style={[styles.segmentedBar, FLOATING_BORDER, FLOATING_SHADOW]}>
           {SUB_TABS.map((tab) => {
             const active = activeSubTab === tab.key;

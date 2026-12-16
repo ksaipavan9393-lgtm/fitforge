@@ -12,6 +12,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { apiFetch, ensureGuestSession } from '../config/api';
+import { useNetworkBannerOffset } from '../components/NetworkBanner';
 import {
   FadeSlideSection,
   FloatingCard,
@@ -32,25 +33,17 @@ const PROMPT_CHIPS = [
   'High-protein Indian meal plan',
 ];
 
-function buildOfflineCoachReply(text, plan) {
-  const q = text.toLowerCase();
-  if (/\b(overload|progress|pr|plateau|bench|squat|row)\b/i.test(q)) {
-    return 'Progressive Overload Guide:\n1. Keep working weight steady until your top set hits 12 clean reps with 1-2 RIR.\n2. Next session, add +2.5 kg on compounds (+1.25 kg on isolations) and rebuild from 8 reps.';
+function buildOfflineCoachFallback(plan, error) {
+  const isAuthErr = error?.status === 401;
+  if (isAuthErr) {
+    return 'Please sign in or retry your session to chat with AI Coach.';
   }
-  if (/\b(split|5-day|workout|schedule|chest|back|legs?)\b/i.test(q)) {
-    return `Your ${plan.goalLabel} 5-Day Hybrid Split:\n• Mon: Pull | Tue: Push | Wed: Legs & Core | Thu: Rest (9,000 steps) | Fri: Chest & Back | Sat: Arms & Shoulders.`;
-  }
-  if (/\b(protein|soya|indian|meal|diet|food|eat|chicken|paneer)\b/i.test(q)) {
-    return `Target ${plan.proteinGrams}g protein inside ${plan.dailyCalories} kcal (soya-free Indian staples): Chicken Breast (31g/100g), Eggs + Egg Whites, Low-Fat Paneer (22g/100g), Whey Isolate, Greek Yogurt/Curd, and Moong/Toor Dal.`;
-  }
-  if (/\b(step|steps|cardio|recovery|sleep|rest)\b/i.test(q)) {
-    return 'Recovery & NEAT Plan: Aim for 9,000 daily steps, 7.5-8.5 hours of sleep, and keep Thursday/Sunday free of heavy axial loading.';
-  }
-  return `For your ${plan.goalLabel} plan (${plan.dailyCalories} kcal, ${plan.proteinGrams}g P / ${plan.carbsGrams}g C / ${plan.fatGrams}g F), ask me about your 5-day split, progressive overload jumps, or soya-free Indian meals.`;
+  return `AI Coach is offline right now — reconnect to Wi-Fi and try again (${plan.goalLabel} · ${plan.dailyCalories} kcal, ${plan.proteinGrams}g protein target saved locally).`;
 }
 
 export default function AICoachScreen() {
   const insets = useSafeAreaInsets();
+  const bannerOffset = useNetworkBannerOffset();
   const listRef = useRef(null);
   const [messages, setMessages] = useState([]);
   const [conversationId, setConversationId] = useState(null);
@@ -81,6 +74,7 @@ export default function AICoachScreen() {
       try {
         reply = await apiFetch('/ai/chat', {
           method: 'POST',
+          timeoutMs: 25000,
           body: JSON.stringify({
             conversationId,
             message: text,
@@ -91,6 +85,7 @@ export default function AICoachScreen() {
           setConversationId(null);
           reply = await apiFetch('/ai/chat', {
             method: 'POST',
+            timeoutMs: 25000,
             body: JSON.stringify({
               conversationId: null,
               message: text,
@@ -105,23 +100,21 @@ export default function AICoachScreen() {
         setConversationId(reply.conversationId);
       }
 
+      const replyText = (reply?.reply || reply?.assistantContent || '').trim();
       setMessages((prev) => [
         ...prev,
         {
           id: `a-${Date.now()}`,
-          text:
-            reply?.reply ||
-            reply?.assistantContent ||
-            buildOfflineCoachReply(text, plan),
+          text: replyText || buildOfflineCoachFallback(plan),
           type: 'ai',
         },
       ]);
-    } catch {
+    } catch (err) {
       setMessages((prev) => [
         ...prev,
         {
           id: `a-${Date.now()}`,
-          text: buildOfflineCoachReply(text, plan),
+          text: buildOfflineCoachFallback(plan, err),
           type: 'ai',
         },
       ]);
@@ -136,7 +129,10 @@ export default function AICoachScreen() {
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={[
           styles.inner,
-          { paddingBottom: Math.max(insets.bottom + 100, 112) },
+          {
+            paddingTop: 10 + bannerOffset,
+            paddingBottom: Math.max(insets.bottom + 100, 112),
+          },
         ]}
       >
         <FadeSlideSection style={styles.header}>

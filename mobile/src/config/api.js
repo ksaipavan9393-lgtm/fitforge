@@ -174,11 +174,31 @@ async function attemptSilentRefresh() {
   return refreshPromise;
 }
 
+function normalizeNetworkError(err, baseUrl) {
+  const msg = String(err?.message || err || '');
+  const isAbortOrNetwork =
+    err?.name === 'AbortError' ||
+    /abort|cancel|network request failed|failed to fetch|timeout|timed out|could not connect/i.test(msg);
+  if (!isAbortOrNetwork) {
+    return err instanceof Error ? err : new Error(msg || 'Network error');
+  }
+  const host =
+    String(baseUrl || '')
+      .replace(/^https?:\/\//i, '')
+      .replace(/\/api\/?$/i, '')
+      .trim() || '192.168.1.3:5145';
+  const friendly = new Error(`Server unreachable — check Wi-Fi connection to ${host}`);
+  friendly.isNetworkError = true;
+  friendly.cause = err;
+  return friendly;
+}
+
 async function performFetch(normalizedPath, options, tokenOverride) {
   const token = tokenOverride !== undefined ? tokenOverride : await getStoredToken('accessToken');
   const baseUrl = resolveBaseApiUrl();
+  const defaultTimeout = normalizedPath.startsWith('/auth/') ? 15000 : 12000;
   const {
-    timeoutMs = 12000,
+    timeoutMs = defaultTimeout,
     _retried,
     ...fetchOptions
   } = options || {};
@@ -218,7 +238,7 @@ export async function apiFetch(path, options = {}) {
     updateNetworkState({ isOffline: false });
   } catch (networkErr) {
     updateNetworkState({ isOffline: true });
-    throw networkErr;
+    throw normalizeNetworkError(networkErr, resolveBaseApiUrl());
   }
 
   const isAuthEndpoint = normalizedPath.startsWith('/auth/');

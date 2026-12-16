@@ -80,6 +80,7 @@ export default function LoginScreen({ navigation, route }) {
 
       const data = await apiFetch(endpoint, {
         method: 'POST',
+        timeoutMs: 15000,
         body: JSON.stringify(body),
       });
 
@@ -99,7 +100,7 @@ export default function LoginScreen({ navigation, route }) {
       }
 
       try {
-        const remoteProfile = await apiFetch('/profile');
+        const remoteProfile = await apiFetch('/profile', { timeoutMs: 15000 });
         if (remoteProfile?.onboardingCompleted) {
           await setProfileFromServer(remoteProfile);
           navigation.replace('TabNavigator');

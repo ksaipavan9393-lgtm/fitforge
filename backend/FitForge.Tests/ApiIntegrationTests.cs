@@ -738,4 +738,28 @@ public class ApiIntegrationTests : IClassFixture<FitForgeTestFactory>
         var bMeasurements = await clientB.GetFromJsonAsync<JsonElement>("/api/measurements?type=weight", JsonOpts);
         Assert.Equal(0, bMeasurements.GetProperty("entries").GetArrayLength());
     }
+
+    [Fact]
+    public async Task FoodSearchTokensAndAICoachCustomSplitWork()
+    {
+        var (client, _, _) = await CreateAuthenticatedClientAsync();
+
+        var chickBreast = await client.GetFromJsonAsync<JsonElement[]>("/api/foods?q=chick%20breast%20", JsonOpts);
+        Assert.Contains(chickBreast!, f => f.GetProperty("name").GetString()!.Contains("Chicken Breast", StringComparison.OrdinalIgnoreCase));
+
+        var eggMatch = await client.GetFromJsonAsync<JsonElement[]>("/api/foods?q=%20egg%20", JsonOpts);
+        Assert.Contains(eggMatch!, f => f.GetProperty("name").GetString()!.Contains("Egg", StringComparison.OrdinalIgnoreCase));
+
+        var aiFirst = await client.PostAsJsonAsync("/api/ai/chat", new { message = "I need 3 days workout split" });
+        Assert.Equal(HttpStatusCode.OK, aiFirst.StatusCode);
+        var aiFirstBody = await aiFirst.Content.ReadFromJsonAsync<JsonElement>(JsonOpts);
+        var firstReply = aiFirstBody.GetProperty("reply").GetString()!;
+        var convoId = aiFirstBody.GetProperty("conversationId").GetInt32();
+        Assert.DoesNotContain("5-Day Hybrid Split Blueprint", firstReply, StringComparison.OrdinalIgnoreCase);
+
+        var aiFollowUp = await client.PostAsJsonAsync("/api/ai/chat", new { conversationId = convoId, message = "Add progression tips for Day 1" });
+        Assert.Equal(HttpStatusCode.OK, aiFollowUp.StatusCode);
+        var msgs = await client.GetFromJsonAsync<JsonElement[]>($"/api/ai/conversations/{convoId}/messages", JsonOpts);
+        Assert.True(msgs!.Length >= 4);
+    }
 }

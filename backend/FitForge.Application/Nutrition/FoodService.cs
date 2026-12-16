@@ -20,6 +20,9 @@ public class FoodService : IFoodService
 
     private static FoodItemDto ToDto(FoodItem f) => ToDto(f, false, null);
 
+    private static string EscapeLike(string value) =>
+        value.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
+
     private static FoodItemDto ToDto(FoodItem f, bool cached, string? brand)
     {
         var serving = f.ServingSizeDefault > 0 ? f.ServingSizeDefault : 100;
@@ -103,16 +106,43 @@ public class FoodService : IFoodService
 
         if (!string.IsNullOrWhiteSpace(trimmedQ))
         {
-            var escaped = trimmedQ
-                .Replace("\\", "\\\\")
-                .Replace("%", "\\%")
-                .Replace("_", "\\_");
-            var pattern = $"%{escaped}%";
-            itemsQuery = itemsQuery.Where(f =>
-                EF.Functions.Like(f.Name, pattern, "\\") ||
-                (f.Description != null && EF.Functions.Like(f.Description, pattern, "\\")) ||
-                (f.Origin != null && EF.Functions.Like(f.Origin, pattern, "\\")) ||
-                (f.Category != null && EF.Functions.Like(f.Category, pattern, "\\")));
+            var rawTokens = trimmedQ
+                .ToLowerInvariant()
+                .Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+
+            foreach (var rawToken in rawTokens)
+            {
+                var candidates = rawToken switch
+                {
+                    "chick" or "chkn" => new[] { "chicken", "chick" },
+                    "egg" or "eggs" => new[] { "eggs", "egg" },
+                    "veg" => new[] { "vegetable", "veg" },
+                    _ => new[] { rawToken }
+                };
+
+                var p0 = $"%{EscapeLike(candidates[0])}%";
+                if (candidates.Length > 1)
+                {
+                    var p1 = $"%{EscapeLike(candidates[1])}%";
+                    itemsQuery = itemsQuery.Where(f =>
+                        EF.Functions.Like(f.Name, p0, "\\") ||
+                        (f.Description != null && EF.Functions.Like(f.Description, p0, "\\")) ||
+                        (f.Origin != null && EF.Functions.Like(f.Origin, p0, "\\")) ||
+                        (f.Category != null && EF.Functions.Like(f.Category, p0, "\\")) ||
+                        EF.Functions.Like(f.Name, p1, "\\") ||
+                        (f.Description != null && EF.Functions.Like(f.Description, p1, "\\")) ||
+                        (f.Origin != null && EF.Functions.Like(f.Origin, p1, "\\")) ||
+                        (f.Category != null && EF.Functions.Like(f.Category, p1, "\\")));
+                }
+                else
+                {
+                    itemsQuery = itemsQuery.Where(f =>
+                        EF.Functions.Like(f.Name, p0, "\\") ||
+                        (f.Description != null && EF.Functions.Like(f.Description, p0, "\\")) ||
+                        (f.Origin != null && EF.Functions.Like(f.Origin, p0, "\\")) ||
+                        (f.Category != null && EF.Functions.Like(f.Category, p0, "\\")));
+                }
+            }
         }
 
         var localMatches = await itemsQuery

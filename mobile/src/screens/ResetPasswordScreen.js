@@ -16,11 +16,15 @@ import {
   NeuCircleButton,
   NeuInput,
 } from '../components/TactileUI';
-import { COLORS, SCREEN_PAD } from '../theme/tokens';
+import { COLORS, RADII, SCREEN_PAD } from '../theme/tokens';
+
+const SHOW_DEV_TOKEN = process.env.EXPO_PUBLIC_SHOW_DEV_TOKEN === 'true';
 
 export default function ResetPasswordScreen({ navigation, route }) {
+  const initialDevToken = route?.params?.devResetToken || '';
   const [email, setEmail] = useState(route?.params?.email || '');
-  const [token, setToken] = useState(route?.params?.devResetToken || '');
+  const [token, setToken] = useState(initialDevToken);
+  const [showManualToken, setShowManualToken] = useState(!initialDevToken || SHOW_DEV_TOKEN);
   const [newPassword, setNewPassword] = useState('');
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState('');
@@ -28,7 +32,10 @@ export default function ResetPasswordScreen({ navigation, route }) {
 
   useEffect(() => {
     if (route?.params?.email) setEmail(route.params.email);
-    if (route?.params?.devResetToken) setToken(route.params.devResetToken);
+    if (route?.params?.devResetToken) {
+      setToken(route.params.devResetToken);
+      setShowManualToken(SHOW_DEV_TOKEN);
+    }
   }, [route?.params?.email, route?.params?.devResetToken]);
 
   const handleReset = async () => {
@@ -45,6 +52,7 @@ export default function ResetPasswordScreen({ navigation, route }) {
     try {
       await apiFetch('/auth/reset-password', {
         method: 'POST',
+        timeoutMs: 15000,
         body: JSON.stringify({
           email: email.trim(),
           token: token.trim(),
@@ -96,13 +104,33 @@ export default function ResetPasswordScreen({ navigation, route }) {
             autoCapitalize="none"
           />
 
-          <Text style={styles.label}>Reset Token</Text>
-          <NeuInput
-            placeholder="Paste reset token"
-            value={token}
-            onChangeText={setToken}
-            autoCapitalize="characters"
-          />
+          {!showManualToken && token ? (
+            <View style={styles.devBadge}>
+              <Ionicons name="shield-checkmark" size={16} color={COLORS.success} />
+              <Text style={styles.devBadgeText}>Dev Reset Token Applied</Text>
+              <Pressable
+                onPress={() => {
+                  setToken('');
+                  setShowManualToken(true);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Enter reset token manually"
+                style={styles.devBadgeAction}
+              >
+                <Text style={styles.devBadgeActionText}>Enter manually</Text>
+              </Pressable>
+            </View>
+          ) : (
+            <>
+              <Text style={styles.label}>Reset Token</Text>
+              <NeuInput
+                placeholder="Paste reset token"
+                value={token}
+                onChangeText={setToken}
+                autoCapitalize="characters"
+              />
+            </>
+          )}
 
           <Text style={styles.label}>New Password</Text>
           <NeuInput
@@ -166,6 +194,33 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     color: COLORS.textPrimary,
+  },
+  devBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+    backgroundColor: 'rgba(16, 185, 129, 0.12)',
+    borderRadius: RADII.pill,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    minHeight: 48,
+  },
+  devBadgeText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.success,
+  },
+  devBadgeAction: {
+    minHeight: 36,
+    justifyContent: 'center',
+    paddingHorizontal: 8,
+  },
+  devBadgeActionText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.coral,
   },
   infoText: {
     fontSize: 13,

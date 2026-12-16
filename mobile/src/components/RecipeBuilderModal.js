@@ -13,7 +13,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { apiFetch } from '../config/api';
 import { getLocalDateKey } from '../utils/dateUtils';
-import { OFFLINE_INDIAN_FOODS } from '../utils/offlineFoods';
+import {
+  matchesFoodQuery,
+  normalizeSearchTokens,
+  OFFLINE_INDIAN_FOODS,
+} from '../utils/offlineFoods';
 import {
   FloatingCard,
   GradientPillButton,
@@ -86,19 +90,15 @@ export default function RecipeBuilderModal({
   }, [search]);
 
   const filteredFoods = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const tokenGroups = normalizeSearchTokens(search);
     const baseList = foods.length > 0 ? foods : OFFLINE_INDIAN_FOODS;
-    if (!q) return baseList.slice(0, 20);
-    const localHits = baseList.filter(
-      (f) =>
-        (f.name || '').toLowerCase().includes(q) ||
-        (f.category || '').toLowerCase().includes(q)
-    );
+    if (tokenGroups.length === 0) return baseList.slice(0, 20);
+    const localHits = baseList.filter((f) => matchesFoodQuery(f, tokenGroups));
     const merged = [...localHits];
     const seen = new Set(localHits.map((x) => (x.name || '').toLowerCase()));
     [...remoteMatches, ...OFFLINE_INDIAN_FOODS].forEach((rm) => {
       const key = (rm.name || '').toLowerCase();
-      if (!seen.has(key) && (key.includes(q) || (rm.category || '').toLowerCase().includes(q))) {
+      if (!seen.has(key) && matchesFoodQuery(rm, tokenGroups)) {
         seen.add(key);
         merged.push(rm);
       }

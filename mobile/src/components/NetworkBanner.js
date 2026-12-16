@@ -10,6 +10,17 @@ import {
 } from '../config/api';
 import { COLORS, RADII, SCREEN_PAD } from '../theme/tokens';
 
+export function useNetworkBannerOffset() {
+  const insets = useSafeAreaInsets();
+  const [status, setStatus] = useState(() => getNetworkStatus());
+
+  useEffect(() => subscribeNetworkStatus(setStatus), []);
+
+  const visible = Boolean(status?.isOffline || status?.queuedCount > 0);
+  if (!visible) return 0;
+  return insets.top > 0 ? 64 : 68;
+}
+
 export default function NetworkBanner() {
   const insets = useSafeAreaInsets();
   const [status, setStatus] = useState(() => getNetworkStatus());

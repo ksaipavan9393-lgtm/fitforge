@@ -44,6 +44,7 @@ export default function RegisterScreen({ navigation }) {
     try {
       const data = await apiFetch('/auth/register', {
         method: 'POST',
+        timeoutMs: 15000,
         body: JSON.stringify({
           fullName: fullName.trim(),
           email: email.trim(),
