@@ -7,7 +7,7 @@ namespace FitForge.Application.Nutrition;
 public interface IFoodService
 {
     IEnumerable<FoodItemDto> GetAllFoods();
-    FoodItemDto? GetFoodByName(string name);
+    FoodItemDto? GetFoodByName(string name, int? userId = null);
     IEnumerable<FoodItemDto> GetFoodsByCategory(string category);
     Task<IEnumerable<FoodItemDto>> SearchFoodsAsync(
         string? query,

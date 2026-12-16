@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
+  clearAllSessionStorage,
   getQueuedWorkoutSets,
   getStoredToken,
   removeStoredToken,
@@ -36,6 +37,27 @@ export const API_BASE_URL = resolveBaseApiUrl();
 let refreshPromise = null;
 let guestPromise = null;
 let flushPromise = null;
+let unauthorizedHandler = null;
+let handlingUnauthorized = false;
+
+export function setUnauthorizedHandler(handler) {
+  unauthorizedHandler = typeof handler === 'function' ? handler : null;
+}
+
+async function triggerUnauthorizedRecovery() {
+  if (handlingUnauthorized) return;
+  handlingUnauthorized = true;
+  try {
+    if (unauthorizedHandler) {
+      await Promise.resolve(unauthorizedHandler()).catch(() => {});
+    }
+    await clearAllSessionStorage().catch(() => {});
+  } finally {
+    setTimeout(() => {
+      handlingUnauthorized = false;
+    }, 500);
+  }
+}
 
 let networkState = { isOffline: false, queuedCount: 0 };
 const networkListeners = new Set();
@@ -242,15 +264,20 @@ export async function apiFetch(path, options = {}) {
   }
 
   const isAuthEndpoint = normalizedPath.startsWith('/auth/');
-  if (response.status === 401 && !isAuthEndpoint && !options._retried) {
-    const refreshed = await attemptSilentRefresh();
-    if (refreshed) {
-      const freshToken = await getStoredToken('accessToken');
-      response = await performFetch(
-        normalizedPath,
-        { ...options, _retried: true },
-        freshToken
-      );
+  if (response.status === 401 && !isAuthEndpoint) {
+    if (!options._retried) {
+      const refreshed = await attemptSilentRefresh();
+      if (refreshed) {
+        const freshToken = await getStoredToken('accessToken');
+        response = await performFetch(
+          normalizedPath,
+          { ...options, _retried: true },
+          freshToken
+        );
+      }
+    }
+    if (response.status === 401 && !options.skipAuthRedirect) {
+      await triggerUnauthorizedRecovery();
     }
   }
 

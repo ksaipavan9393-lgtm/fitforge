@@ -25,15 +25,18 @@ export async function setStoredToken(key, value) {
     return;
   }
   const serialized = String(value);
-  if (key === 'accessToken') {
-    await AsyncStorage.setItem(AUTH_TOKEN_KEY, serialized);
-  }
   if (Platform.OS === 'web') {
     webMemoryTokens.set(key, serialized);
     await AsyncStorage.setItem(key, serialized);
+    if (key === 'accessToken') {
+      await AsyncStorage.setItem(AUTH_TOKEN_KEY, serialized);
+    }
     return;
   }
   await SecureStore.setItemAsync(key, serialized);
+  if (key === 'accessToken') {
+    await AsyncStorage.removeItem(AUTH_TOKEN_KEY).catch(() => {});
+  }
 }
 
 export async function getStoredToken(key) {
@@ -55,7 +58,12 @@ export async function getStoredToken(key) {
     return secure;
   }
   if (key === 'accessToken') {
-    return AsyncStorage.getItem(AUTH_TOKEN_KEY);
+    const legacy = await AsyncStorage.getItem(AUTH_TOKEN_KEY);
+    if (legacy !== null) {
+      await SecureStore.setItemAsync(key, legacy).catch(() => {});
+      await AsyncStorage.removeItem(AUTH_TOKEN_KEY).catch(() => {});
+      return legacy;
+    }
   }
   return null;
 }

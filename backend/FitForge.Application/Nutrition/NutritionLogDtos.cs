@@ -91,14 +91,16 @@ public class RecipeIngredientRequest
 
 public class CreateRecipeRequest
 {
-    [Required]
+    [Required, MinLength(1), MaxLength(120)]
     public string Name { get; set; } = string.Empty;
     [Range(1, 50)]
     public int Servings { get; set; } = 1;
-    [Required]
+    [Required, MaxLength(50)]
     public List<RecipeIngredientRequest> Ingredients { get; set; } = new();
     public bool LogImmediately { get; set; }
+    [MaxLength(64)]
     public string MealName { get; set; } = "Lunch";
+    [MaxLength(32)]
     public string? Date { get; set; }
 }
 

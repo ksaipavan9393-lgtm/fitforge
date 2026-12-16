@@ -129,7 +129,8 @@ public class NutritionService : FoodService, INutritionService
         else if (request.FoodItemId.HasValue && request.FoodItemId.Value > 0)
         {
             var food = await _context.FoodItems.AsNoTracking()
-                .FirstOrDefaultAsync(f => f.Id == request.FoodItemId.Value);
+                .FirstOrDefaultAsync(f => f.Id == request.FoodItemId.Value &&
+                    (f.CreatedByUserId == null || f.CreatedByUserId == userId));
 
             if (food == null)
                 throw new KeyNotFoundException($"Food item {request.FoodItemId.Value} not found.");
@@ -377,7 +378,7 @@ public class NutritionService : FoodService, INutritionService
             .ToList();
         var foods = await _context.FoodItems
             .AsNoTracking()
-            .Where(f => foodIds.Contains(f.Id))
+            .Where(f => foodIds.Contains(f.Id) && (f.CreatedByUserId == null || f.CreatedByUserId == userId))
             .ToDictionaryAsync(f => f.Id);
 
         double totalCal = 0;

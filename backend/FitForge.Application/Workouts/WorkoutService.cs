@@ -211,7 +211,12 @@ public class WorkoutService : IWorkoutService
 
         var weightDouble = (double)request.Weight;
         var isPr = weightDouble > 0 && weightDouble > priorMaxWeight;
-        double? parsedRpe = double.TryParse(request.RPE, out var rpeVal) ? rpeVal : null;
+        double? parsedRpe = double.TryParse(request.RPE, out var rpeVal) &&
+                            double.IsFinite(rpeVal) &&
+                            rpeVal >= 0 &&
+                            rpeVal <= 10
+            ? rpeVal
+            : null;
 
         var set = new WorkoutSet
         {
@@ -507,6 +512,9 @@ public class WorkoutService : IWorkoutService
 
     public async Task<WorkoutProgressResponseDto> LogBaselineAsync(LogWeeklyBaselineRequest request)
     {
+        if (!double.IsFinite(request.WeightKg) || request.WeightKg < 0)
+            throw new ArgumentException("WeightKg must be a finite non-negative number.");
+
         var userId = GetAuthenticatedUserId();
         var exercise = await _context.Exercises.AsNoTracking()
             .FirstOrDefaultAsync(e => e.Id == request.ExerciseId);

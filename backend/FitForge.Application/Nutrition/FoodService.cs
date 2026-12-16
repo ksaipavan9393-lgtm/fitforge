@@ -65,11 +65,13 @@ public class FoodService : IFoodService
             .ToList();
     }
 
-    public FoodItemDto? GetFoodByName(string name)
+    public FoodItemDto? GetFoodByName(string name, int? userId = null)
     {
         return _context.FoodItems
             .AsNoTracking()
-            .Where(f => f.Name == name)
+            .Where(f => f.Name == name &&
+                        (f.CreatedByUserId == null || (userId.HasValue && f.CreatedByUserId == userId.Value)))
+            .OrderByDescending(f => f.CreatedByUserId.HasValue)
             .Select(f => ToDto(f))
             .FirstOrDefault();
     }

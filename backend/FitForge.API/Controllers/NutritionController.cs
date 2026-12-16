@@ -104,7 +104,7 @@ public class NutritionController : ControllerBase
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public ActionResult<FoodItemDto> GetFoodByName(string name)
     {
-        var food = _foodService.GetFoodByName(name);
+        var food = _foodService.GetFoodByName(name, TryGetUserId());
 
         if (food == null)
             return NotFound(new { error = "Food not found" });

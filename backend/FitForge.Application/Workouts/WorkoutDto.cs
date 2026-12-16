@@ -42,6 +42,7 @@ public class WorkoutSetDto
 
 public class CreateWorkoutSessionRequest
 {
+    [MaxLength(120)]
     public string Name { get; set; } = string.Empty;
     public int PlanId { get; set; }
 }
@@ -54,6 +55,7 @@ public class LogWorkoutSetRequest
     public int Reps { get; set; }
     [Range(0, 2000)]
     public decimal Weight { get; set; }
+    [MaxLength(16)]
     public string? RPE { get; set; }
 }
 
@@ -67,7 +69,9 @@ public class LogWeeklyBaselineRequest
     public int Reps { get; set; }
     [Range(1, 20)]
     public int SetsCount { get; set; } = 3;
+    [MaxLength(32)]
     public string? Date { get; set; }
+    [MaxLength(500)]
     public string? Notes { get; set; }
 }
 
@@ -200,18 +204,21 @@ public class CreateSplitExerciseRequest
 
 public class CreateSplitDayRequest
 {
-    [Required]
+    [Required, MaxLength(40)]
     public string DayName { get; set; } = string.Empty;
+    [MaxLength(80)]
     public string? Focus { get; set; }
     public bool IsRestDay { get; set; }
+    [MaxLength(40)]
     public List<CreateSplitExerciseRequest> Exercises { get; set; } = new();
 }
 
 public class CreateSplitRequest
 {
-    [Required]
+    [Required, MaxLength(120)]
     public string Name { get; set; } = string.Empty;
+    [MaxLength(300)]
     public string? Description { get; set; }
-    [Required]
+    [Required, MaxLength(14)]
     public List<CreateSplitDayRequest> Days { get; set; } = new();
 }

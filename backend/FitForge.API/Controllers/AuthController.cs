@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.Net;
@@ -25,8 +26,10 @@ namespace FitForge.API.Controllers;
 public class AuthController : ControllerBase
 {
     private const int MaxFailedAttempts = 5;
+    private const int MaxOtpAttempts = 5;
     private static readonly TimeSpan LockoutDuration = TimeSpan.FromMinutes(15);
     private const string DisabledGuestHash = "!GUEST_ACCOUNT_NO_PASSWORD!";
+    private static readonly ConcurrentDictionary<string, int> OtpAttemptTracker = new(StringComparer.Ordinal);
 
     private readonly IAuthService _authService;
     private readonly FitForgeDbContext _context;
@@ -48,9 +51,9 @@ public class AuthController : ControllerBase
         _logger = logger;
     }
 
-    public record ForgotPasswordRequest([Required, EmailAddress] string Email);
-    public record VerifyResetCodeRequest([Required, EmailAddress] string Email, [Required] string Code);
-    public record ResetPasswordRequest([Required, EmailAddress] string Email, string? Token, string? Code, [Required, MinLength(8)] string NewPassword);
+    public record ForgotPasswordRequest([Required, EmailAddress, MaxLength(160)] string Email);
+    public record VerifyResetCodeRequest([Required, EmailAddress, MaxLength(160)] string Email, [Required, MaxLength(16)] string Code);
+    public record ResetPasswordRequest([Required, EmailAddress, MaxLength(160)] string Email, [MaxLength(128)] string? Token, [MaxLength(16)] string? Code, [Required, MinLength(8), MaxLength(128)] string NewPassword);
     public record GuestSessionRequest([Required, MinLength(16), MaxLength(128)] string DeviceId);
 
     [HttpPost("guest")]
@@ -377,7 +380,7 @@ public class AuthController : ControllerBase
 
     [HttpPost("forgot-password")]
     [AllowAnonymous]
-    [EnableRateLimiting("auth")]
+    [EnableRateLimiting("otp")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
@@ -458,10 +461,9 @@ public class AuthController : ControllerBase
 
     [HttpPost("verify-reset-code")]
     [AllowAnonymous]
-    [EnableRateLimiting("auth")]
+    [EnableRateLimiting("otp")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status423Locked)]
     public IActionResult VerifyResetCode([FromBody] VerifyResetCodeRequest request)
     {
         if (!ModelState.IsValid || string.IsNullOrWhiteSpace(request.Code))
@@ -469,36 +471,9 @@ public class AuthController : ControllerBase
 
         var normalizedEmail = request.Email.Trim().ToLowerInvariant();
         var user = _context.Users.FirstOrDefault(u => u.Email.ToLower() == normalizedEmail);
-        if (user == null)
-            return BadRequest(new { error = "Invalid or expired reset code" });
-
-        if (user.IsLockedOut && user.LockEndTime.HasValue && user.LockEndTime.Value > DateTime.UtcNow)
-            return StatusCode(StatusCodes.Status423Locked, new { error = "Account temporarily locked due to multiple failed attempts." });
-
-        var incomingHash = HashToken(request.Code.Trim());
-        if (string.IsNullOrEmpty(user.PasswordResetToken) ||
-            !user.PasswordResetTokenExpiry.HasValue ||
-            user.PasswordResetTokenExpiry.Value < DateTime.UtcNow ||
-            !CryptographicOperations.FixedTimeEquals(
-                Encoding.UTF8.GetBytes(user.PasswordResetToken),
-                Encoding.UTF8.GetBytes(incomingHash)))
+        if (!TryValidateResetCodeForUser(user, normalizedEmail, request.Code))
         {
-            user.FailedLoginAttempts++;
-            if (user.FailedLoginAttempts >= MaxFailedAttempts)
-            {
-                user.IsLockedOut = true;
-                user.LockEndTime = DateTime.UtcNow.Add(LockoutDuration);
-            }
-            user.LastModifiedOn = DateTime.UtcNow;
-            _context.SaveChanges();
             return BadRequest(new { error = "Invalid or expired reset code" });
-        }
-
-        if (user.FailedLoginAttempts > 0)
-        {
-            user.FailedLoginAttempts = 0;
-            user.LastModifiedOn = DateTime.UtcNow;
-            _context.SaveChanges();
         }
 
         return Ok(new { verified = true, message = "OTP verified" });
@@ -506,10 +481,9 @@ public class AuthController : ControllerBase
 
     [HttpPost("reset-password")]
     [AllowAnonymous]
-    [EnableRateLimiting("auth")]
+    [EnableRateLimiting("otp")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status423Locked)]
     public IActionResult ResetPassword([FromBody] ResetPasswordRequest request)
     {
         var rawToken = !string.IsNullOrWhiteSpace(request.Code)
@@ -522,32 +496,12 @@ public class AuthController : ControllerBase
         var normalizedEmail = request.Email.Trim().ToLowerInvariant();
         var user = _context.Users.FirstOrDefault(u => u.Email.ToLower() == normalizedEmail);
 
-        if (user == null)
-            return BadRequest(new { error = "Invalid or expired reset token" });
-
-        if (user.IsLockedOut && user.LockEndTime.HasValue && user.LockEndTime.Value > DateTime.UtcNow)
-            return StatusCode(StatusCodes.Status423Locked, new { error = "Account temporarily locked due to multiple failed attempts." });
-
-        var incomingHash = HashToken(rawToken);
-        if (string.IsNullOrEmpty(user.PasswordResetToken) ||
-            !user.PasswordResetTokenExpiry.HasValue ||
-            user.PasswordResetTokenExpiry.Value < DateTime.UtcNow ||
-            !CryptographicOperations.FixedTimeEquals(
-                Encoding.UTF8.GetBytes(user.PasswordResetToken),
-                Encoding.UTF8.GetBytes(incomingHash)))
+        if (!TryValidateResetCodeForUser(user, normalizedEmail, rawToken))
         {
-            user.FailedLoginAttempts++;
-            if (user.FailedLoginAttempts >= MaxFailedAttempts)
-            {
-                user.IsLockedOut = true;
-                user.LockEndTime = DateTime.UtcNow.Add(LockoutDuration);
-            }
-            user.LastModifiedOn = DateTime.UtcNow;
-            _context.SaveChanges();
             return BadRequest(new { error = "Invalid or expired reset token" });
         }
 
-        user.PasswordHash = HashPassword(request.NewPassword);
+        user!.PasswordHash = HashPassword(request.NewPassword);
         user.PasswordResetToken = null;
         user.PasswordResetTokenExpiry = null;
         user.RefreshToken = null;
@@ -756,6 +710,38 @@ public class AuthController : ControllerBase
             if (orphanProfile != null)
                 orphanProfile.UserId = userId;
         }
+    }
+
+    private bool TryValidateResetCodeForUser(User? user, string normalizedEmail, string rawCode)
+    {
+        if (user == null ||
+            string.IsNullOrEmpty(user.PasswordResetToken) ||
+            !user.PasswordResetTokenExpiry.HasValue ||
+            user.PasswordResetTokenExpiry.Value < DateTime.UtcNow)
+        {
+            return false;
+        }
+
+        var attemptKey = $"{normalizedEmail}:{user.PasswordResetToken}";
+        var incomingHash = HashToken(rawCode.Trim());
+        if (!CryptographicOperations.FixedTimeEquals(
+                Encoding.UTF8.GetBytes(user.PasswordResetToken),
+                Encoding.UTF8.GetBytes(incomingHash)))
+        {
+            var attempts = OtpAttemptTracker.AddOrUpdate(attemptKey, 1, (_, existing) => existing + 1);
+            if (attempts >= MaxOtpAttempts)
+            {
+                user.PasswordResetToken = null;
+                user.PasswordResetTokenExpiry = null;
+                user.LastModifiedOn = DateTime.UtcNow;
+                _context.SaveChanges();
+                OtpAttemptTracker.TryRemove(attemptKey, out _);
+            }
+            return false;
+        }
+
+        OtpAttemptTracker.TryRemove(attemptKey, out _);
+        return true;
     }
 
     private static string HashToken(string rawToken)

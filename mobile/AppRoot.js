@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { NavigationContainer } from '@react-navigation/native';
+import { createNavigationContainerRef, NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -21,9 +21,11 @@ import SplitPlannerScreen from './src/screens/SplitPlannerScreen';
 import ProfileScreen from './src/screens/ProfileScreen';
 import TabNavigator from './src/navigation/TabNavigator';
 import NetworkBanner from './src/components/NetworkBanner';
+import { setUnauthorizedHandler } from './src/config/api';
 import { useFitForgeStore } from './src/store/onboardingStore';
 import { COLORS, RADII } from './src/theme/tokens';
 
+const navigationRef = createNavigationContainerRef();
 const Stack = createNativeStackNavigator();
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -71,16 +73,35 @@ class AppErrorBoundary extends React.Component {
 
 export default function AppRoot() {
   const hydrate = useFitForgeStore((s) => s.hydrate);
+  const resetSessionData = useFitForgeStore((s) => s.resetSessionData);
 
   useEffect(() => {
     hydrate();
   }, [hydrate]);
 
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      queryClient.cancelQueries().catch(() => {});
+      queryClient.clear();
+      resetSessionData();
+      if (navigationRef.isReady()) {
+        const currentRoute = navigationRef.getCurrentRoute()?.name;
+        if (currentRoute && !['Splash', 'Welcome', 'Login', 'Register', 'ForgotPassword', 'ResetPassword'].includes(currentRoute)) {
+          navigationRef.reset({
+            index: 0,
+            routes: [{ name: 'Login' }],
+          });
+        }
+      }
+    });
+    return () => setUnauthorizedHandler(null);
+  }, [resetSessionData]);
+
   return (
     <SafeAreaProvider>
       <QueryClientProvider client={queryClient}>
         <AppErrorBoundary>
-          <NavigationContainer>
+          <NavigationContainer ref={navigationRef}>
             <StatusBar style="dark" />
             <NetworkBanner />
             <Stack.Navigator

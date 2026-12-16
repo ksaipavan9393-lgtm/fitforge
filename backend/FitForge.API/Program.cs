@@ -11,6 +11,7 @@ using FitForge.Application.Workouts;
 using FitForge.Infrastructure;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
@@ -33,6 +34,10 @@ static RateLimitPartition<string> BuildUserOrIpPartition(HttpContext httpContext
 LoadDotEnvFile();
 
 var builder = WebApplication.CreateBuilder(args);
+builder.WebHost.ConfigureKestrel(options =>
+{
+    options.Limits.MaxRequestBodySize = 12 * 1024 * 1024;
+});
 
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection") ?? "Data Source=fitforge.db";
 builder.Services.AddDbContext<FitForgeDbContext>(options => options.UseSqlite(connectionString));
@@ -44,6 +49,13 @@ builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.KnownNetworks.Clear();
+    options.KnownProxies.Clear();
+});
+
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -54,6 +66,16 @@ builder.Services.AddRateLimiter(options =>
         {
             Window = TimeSpan.FromMinutes(1),
             PermitLimit = 40,
+            QueueLimit = 0
+        });
+    });
+    options.AddPolicy("otp", httpContext =>
+    {
+        var ipKey = $"otp:{httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown"}";
+        return RateLimitPartition.GetFixedWindowLimiter(ipKey, _ => new FixedWindowRateLimiterOptions
+        {
+            Window = TimeSpan.FromMinutes(1),
+            PermitLimit = 10,
             QueueLimit = 0
         });
     });
@@ -169,6 +191,7 @@ using (var scope = app.Services.CreateScope())
     DbSeeder.Seed(dbContext);
 }
 
+app.UseForwardedHeaders();
 app.UseExceptionHandler();
 
 if (app.Environment.IsDevelopment())

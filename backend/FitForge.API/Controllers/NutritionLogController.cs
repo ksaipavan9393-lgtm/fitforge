@@ -122,7 +122,37 @@ public class NutritionLogController : ControllerBase
                 return BadRequest(new { error = "Unsupported image mimeType. Use image/jpeg, image/png, or image/webp." });
         }
 
+        if (!string.IsNullOrWhiteSpace(request.ImageBase64))
+        {
+            var rawImg = request.ImageBase64.Trim();
+            if (rawImg.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+            {
+                var commaIdx = rawImg.IndexOf(',');
+                var header = commaIdx > 0 ? rawImg[..commaIdx].ToLowerInvariant() : string.Empty;
+                if (commaIdx <= 0 ||
+                    !(header.StartsWith("data:image/jpeg;base64") ||
+                      header.StartsWith("data:image/jpg;base64") ||
+                      header.StartsWith("data:image/png;base64") ||
+                      header.StartsWith("data:image/webp;base64")))
+                {
+                    return BadRequest(new { error = "Invalid image data URI." });
+                }
+                rawImg = rawImg[(commaIdx + 1)..];
+            }
+
+            if (!IsValidBase64Payload(rawImg))
+                return BadRequest(new { error = "ImageBase64 must be valid base64 image data." });
+        }
+
         var result = await _nutritionService.ScanMealPhotoAsync(request, cancellationToken);
         return Ok(result);
+    }
+
+    private static bool IsValidBase64Payload(string base64)
+    {
+        if (string.IsNullOrWhiteSpace(base64)) return false;
+        var clean = base64.Trim();
+        var buffer = new byte[(clean.Length * 3) / 4 + 4];
+        return Convert.TryFromBase64String(clean, buffer, out var bytesWritten) && bytesWritten > 0;
     }
 }
