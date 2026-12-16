@@ -37,6 +37,7 @@ import {
   NeuCircleButton,
   NeuInput,
 } from '../components/TactileUI';
+import FitForgeLogo from '../components/FitForgeLogo';
 import { HomeSkeleton } from '../components/SkeletonLoader';
 import { useFitForgeStore } from '../store/onboardingStore';
 import { calculateNutritionPlan } from '../utils/nutritionCalc';
@@ -820,7 +821,8 @@ export default function HomeScreen({ navigation }) {
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.topBar}>
-            <View style={{ flex: 1 }}>
+            <FitForgeLogo variant="icon" size={42} />
+            <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={styles.greeting} numberOfLines={2}>
                 {getGreetingPrefix()}, {firstName}
               </Text>

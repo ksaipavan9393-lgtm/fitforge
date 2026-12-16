@@ -23,6 +23,7 @@ import {
   NeuCircleButton,
   NeuInput,
 } from '../components/TactileUI';
+import FitForgeLogo from '../components/FitForgeLogo';
 import LegalModal from './LegalModal';
 import { COLORS, FLOATING_BORDER, RADII } from '../theme/tokens';
 
@@ -153,7 +154,7 @@ export default function LoginScreen({ navigation, route }) {
           ) : null}
 
           <NeuCard style={styles.card}>
-            <Text style={styles.brand}>FitForge</Text>
+            <FitForgeLogo variant="banner" height={124} style={styles.logoBanner} />
             <Text style={styles.title}>
               {isRegister ? 'Create your account' : 'Sign in to FitForge'}
             </Text>
@@ -299,11 +300,8 @@ const styles = StyleSheet.create({
   card: {
     padding: 24,
   },
-  brand: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: COLORS.coralText,
-    marginBottom: 4,
+  logoBanner: {
+    marginBottom: 14,
   },
   title: {
     fontSize: 25,

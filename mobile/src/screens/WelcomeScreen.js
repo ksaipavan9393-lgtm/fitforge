@@ -4,6 +4,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons';
 import { ensureGuestSession } from '../config/api';
 import { GradientPillButton, NeuCard } from '../components/TactileUI';
+import FitForgeLogo from '../components/FitForgeLogo';
 import { COLORS, NEU_SHADOW_SM, RADII } from '../theme/tokens';
 
 const HIGHLIGHTS = [
@@ -52,6 +53,7 @@ export default function WelcomeScreen({ navigation }) {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.header}>
+          <FitForgeLogo variant="banner" height={128} style={styles.logoBanner} />
           <Text style={styles.title}>Welcome to FitForge</Text>
           <Text style={styles.subtitle}>
             Tactile training, personalized nutrition, and recovery built for daily momentum.
@@ -143,7 +145,10 @@ const styles = StyleSheet.create({
     gap: 16,
   },
   header: {
-    marginTop: 18,
+    marginTop: 8,
+  },
+  logoBanner: {
+    marginBottom: 14,
   },
   title: {
     fontSize: 30,
