@@ -391,7 +391,9 @@ public class AuthController : ControllerBase
         var smtpUser = (Environment.GetEnvironmentVariable("SMTP_USER") ?? _configuration["Smtp:Username"] ?? string.Empty).Trim();
         var smtpPass = (Environment.GetEnvironmentVariable("SMTP_PASS") ?? _configuration["Smtp:Password"] ?? string.Empty).Replace(" ", string.Empty).Trim();
         var fromName = (Environment.GetEnvironmentVariable("SMTP_FROM_NAME") ?? _configuration["Smtp:FromName"] ?? "FitForge").Trim();
-        var smtpConfigured = !string.IsNullOrWhiteSpace(smtpUser) && !string.IsNullOrWhiteSpace(smtpPass);
+        var smtpConfigured = !string.IsNullOrWhiteSpace(smtpUser) &&
+                             !string.IsNullOrWhiteSpace(smtpPass) &&
+                             !smtpPass.Equals("your16charapppassword", StringComparison.OrdinalIgnoreCase);
 
         var normalizedEmail = request.Email.Trim().ToLowerInvariant();
         var user = await _context.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == normalizedEmail);
