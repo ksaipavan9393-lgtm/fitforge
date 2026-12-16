@@ -166,6 +166,7 @@ public class ApiIntegrationTests : IClassFixture<FitForgeTestFactory>
         var forgotBody = await forgotResp.Content.ReadFromJsonAsync<JsonElement>(JsonOpts);
         var resetToken = forgotBody.GetProperty("devResetToken").GetString()!;
         Assert.False(string.IsNullOrWhiteSpace(resetToken));
+        Assert.Matches(@"^\d{6}$", resetToken);
 
         var resetResp = await client.PostAsJsonAsync("/api/auth/reset-password", new
         {

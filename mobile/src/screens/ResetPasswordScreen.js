@@ -32,9 +32,13 @@ export default function ResetPasswordScreen({ navigation, route }) {
 
   useEffect(() => {
     if (route?.params?.email) setEmail(route.params.email);
-    if (route?.params?.devResetToken) {
-      setToken(route.params.devResetToken);
+    const incomingToken = route?.params?.devResetToken || '';
+    if (incomingToken) {
+      setToken(incomingToken);
       setShowManualToken(SHOW_DEV_TOKEN);
+    } else {
+      setToken('');
+      setShowManualToken(true);
     }
   }, [route?.params?.email, route?.params?.devResetToken]);
 
@@ -88,7 +92,9 @@ export default function ResetPasswordScreen({ navigation, route }) {
         <FloatingCard style={styles.card}>
           <Text style={styles.title}>Reset Password</Text>
           <Text style={styles.subtitle}>
-            Paste your reset token and choose a new password for your FitForge account.
+            {!showManualToken && token
+              ? 'Your dev reset code was applied. Choose a new password for your FitForge account.'
+              : 'Enter the 6-digit reset code from your email inbox and choose a new password.'}
           </Text>
 
           {feedback ? (
@@ -122,9 +128,9 @@ export default function ResetPasswordScreen({ navigation, route }) {
             </View>
           ) : (
             <>
-              <Text style={styles.label}>Reset Token</Text>
+              <Text style={styles.label}>6-Digit Reset Code</Text>
               <NeuInput
-                placeholder="Paste reset token"
+                placeholder="Enter 6-digit code from email"
                 value={token}
                 onChangeText={setToken}
                 autoCapitalize="characters"

@@ -65,7 +65,7 @@ import {
   TABULAR_NUMS,
 } from '../theme/tokens';
 
-const STEP_GOAL = 9000;
+const STEP_GOAL = 10000;
 
 function getGreetingPrefix() {
   const hour = new Date().getHours();

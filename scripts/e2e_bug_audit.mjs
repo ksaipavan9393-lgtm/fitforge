@@ -112,13 +112,17 @@ async function run() {
     if (await getStarted.isVisible().catch(() => false)) {
       await getStarted.click();
     } else {
-      await page.getByText('Create one').click();
+      await page.getByText('Create account').click();
     }
 
     await page.getByPlaceholder('Alex Sharma').fill('Audit Athlete');
     await page.getByPlaceholder('you@example.com').fill(uniqueEmail);
     await page.getByPlaceholder('Minimum 8 characters').fill('Password123!');
-    await page.getByText('Continue to Body Metrics').click();
+    const submitReg = page
+      .getByText('Continue to Body Metrics')
+      .or(page.getByRole('button', { name: 'Create Account' }))
+      .first();
+    await submitReg.click();
 
     await page.waitForSelector('text=Body Metrics', { timeout: 15000 });
     await checkNoHorizontalOverflow(page, 'OnboardingStep1');

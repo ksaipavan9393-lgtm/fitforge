@@ -1,5 +1,7 @@
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
+using System.Net;
+using System.Net.Mail;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
@@ -11,7 +13,9 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace FitForge.API.Controllers;
 
@@ -27,12 +31,21 @@ public class AuthController : ControllerBase
     private readonly IAuthService _authService;
     private readonly FitForgeDbContext _context;
     private readonly IWebHostEnvironment _env;
+    private readonly IConfiguration _configuration;
+    private readonly ILogger<AuthController> _logger;
 
-    public AuthController(IAuthService authService, FitForgeDbContext context, IWebHostEnvironment env)
+    public AuthController(
+        IAuthService authService,
+        FitForgeDbContext context,
+        IWebHostEnvironment env,
+        IConfiguration configuration,
+        ILogger<AuthController> logger)
     {
         _authService = authService;
         _context = context;
         _env = env;
+        _configuration = configuration;
+        _logger = logger;
     }
 
     public record ForgotPasswordRequest([Required, EmailAddress] string Email);
@@ -366,25 +379,65 @@ public class AuthController : ControllerBase
     [EnableRateLimiting("auth")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public IActionResult ForgotPassword([FromBody] ForgotPasswordRequest request)
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> ForgotPassword([FromBody] ForgotPasswordRequest request)
     {
         if (!ModelState.IsValid)
             return BadRequest(ModelState);
 
+        var smtpHost = (Environment.GetEnvironmentVariable("SMTP_HOST") ?? _configuration["Smtp:Host"] ?? "smtp.gmail.com").Trim();
+        var smtpPortRaw = Environment.GetEnvironmentVariable("SMTP_PORT") ?? _configuration["Smtp:Port"];
+        var smtpPort = int.TryParse(smtpPortRaw, out var parsedPort) && parsedPort > 0 ? parsedPort : 587;
+        var smtpUser = (Environment.GetEnvironmentVariable("SMTP_USER") ?? _configuration["Smtp:Username"] ?? string.Empty).Trim();
+        var smtpPass = (Environment.GetEnvironmentVariable("SMTP_PASS") ?? _configuration["Smtp:Password"] ?? string.Empty).Replace(" ", string.Empty).Trim();
+        var fromName = (Environment.GetEnvironmentVariable("SMTP_FROM_NAME") ?? _configuration["Smtp:FromName"] ?? "FitForge").Trim();
+        var smtpConfigured = !string.IsNullOrWhiteSpace(smtpUser) && !string.IsNullOrWhiteSpace(smtpPass);
+
         var normalizedEmail = request.Email.Trim().ToLowerInvariant();
-        var user = _context.Users.FirstOrDefault(u => u.Email.ToLower() == normalizedEmail);
+        var user = await _context.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == normalizedEmail);
 
         string? devResetToken = null;
         if (user != null)
         {
-            var tokenBytes = RandomNumberGenerator.GetBytes(16);
-            var rawToken = Convert.ToHexString(tokenBytes);
+            var rawToken = RandomNumberGenerator.GetInt32(100_000, 1_000_000).ToString("D6");
             user.PasswordResetToken = HashToken(rawToken);
-            user.PasswordResetTokenExpiry = DateTime.UtcNow.AddMinutes(30);
+            user.PasswordResetTokenExpiry = DateTime.UtcNow.AddMinutes(15);
             user.LastModifiedOn = DateTime.UtcNow;
-            _context.SaveChanges();
+            await _context.SaveChangesAsync();
 
-            if (_env.IsDevelopment())
+            if (smtpConfigured)
+            {
+                try
+                {
+                    using var client = new SmtpClient(smtpHost, smtpPort)
+                    {
+                        EnableSsl = true,
+                        DeliveryMethod = SmtpDeliveryMethod.Network,
+                        UseDefaultCredentials = false,
+                        Credentials = new NetworkCredential(smtpUser, smtpPass),
+                        Timeout = 10000
+                    };
+
+                    using var mail = new MailMessage
+                    {
+                        From = new MailAddress(smtpUser, string.IsNullOrWhiteSpace(fromName) ? "FitForge" : fromName),
+                        Subject = "Your FitForge Password Reset Code",
+                        Body = $"Your FitForge password reset code is: {rawToken}\n\nThis 6-digit code expires in 15 minutes. If you did not request a password reset, you can safely ignore this email.",
+                        IsBodyHtml = false
+                    };
+                    mail.To.Add(user.Email);
+                    await client.SendMailAsync(mail);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Failed to send password reset email via SMTP host {Host}:{Port}", smtpHost, smtpPort);
+                    return StatusCode(StatusCodes.Status503ServiceUnavailable, new
+                    {
+                        error = "Unable to send reset email right now. Please try again shortly."
+                    });
+                }
+            }
+            else if (_env.IsDevelopment() && string.IsNullOrWhiteSpace(smtpUser))
             {
                 devResetToken = rawToken;
             }
@@ -392,8 +445,11 @@ public class AuthController : ControllerBase
 
         return Ok(new
         {
-            message = "If an account exists for that email, password reset instructions have been generated.",
-            devResetToken
+            message = smtpConfigured
+                ? "If an account exists for that email, a 6-digit reset code has been sent to your inbox."
+                : "If an account exists for that email, password reset instructions have been generated.",
+            devResetToken,
+            expiresInMinutes = 15
         });
     }
 

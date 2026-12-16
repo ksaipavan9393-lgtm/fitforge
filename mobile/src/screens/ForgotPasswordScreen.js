@@ -44,8 +44,8 @@ export default function ForgotPasswordScreen({ navigation }) {
       });
       setFeedback(
         res?.devResetToken
-          ? 'Reset token generated. Continue below to set a new password.'
-          : 'If an account exists for that email, reset instructions were sent.'
+          ? 'Reset code generated. Continue below to set a new password.'
+          : res?.message || 'If an account exists for that email, a 6-digit reset code was sent to your inbox.'
       );
       if (res?.devResetToken) {
         setDevToken(res.devResetToken);
@@ -75,7 +75,7 @@ export default function ForgotPasswordScreen({ navigation }) {
         <FloatingCard style={styles.card}>
           <Text style={styles.title}>Forgot Password</Text>
           <Text style={styles.subtitle}>
-            Enter your email address and we will generate a password reset token.
+            Enter your registered email address to receive a 6-digit password reset code.
           </Text>
 
           {feedback ? (
@@ -108,7 +108,7 @@ export default function ForgotPasswordScreen({ navigation }) {
             accessibilityRole="button"
           >
             <Text style={styles.secondaryActionText}>
-              {devToken ? 'Enter New Password Now →' : 'Already have a token? Reset Password'}
+              {devToken ? 'Enter New Password Now →' : 'Enter 6-Digit Reset Code →'}
             </Text>
           </Pressable>
 
