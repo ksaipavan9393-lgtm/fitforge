@@ -354,7 +354,7 @@ export default function NutritionScreen() {
           }
           contentContainerStyle={[
             styles.listContent,
-            { paddingBottom: Math.max(insets.bottom + 156, 168) },
+            { paddingBottom: Math.max(insets.bottom + 204, 216) },
           ]}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
@@ -773,7 +773,7 @@ const styles = StyleSheet.create({
   },
   listContent: {
     padding: SCREEN_PAD,
-    paddingBottom: 168,
+    paddingBottom: 216,
     gap: 10,
     width: '100%',
     maxWidth: 1440,

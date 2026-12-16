@@ -90,6 +90,7 @@ public class ScannedMealItemDto
 public class ScanMealPhotoResponse
 {
     public string Source { get; set; } = "catalog-fallback";
+    public string? Error { get; set; }
     public string MealType { get; set; } = "Lunch";
     public List<ScannedMealItemDto> Items { get; set; } = new();
 }

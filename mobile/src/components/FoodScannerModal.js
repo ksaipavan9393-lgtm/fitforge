@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Image,
   Keyboard,
   KeyboardAvoidingView,
   Modal,
@@ -46,13 +47,69 @@ const BARCODE_MULTIPLIERS = [
   { key: '100g', label: '100 g', grams: 100 },
 ];
 
-const HOUSEHOLD_PORTIONS = [
-  { key: 'katori', label: '1 katori', grams: 150 },
-  { key: 'roti', label: '1 roti', grams: 35 },
-  { key: '100g', label: '100 g', grams: 100 },
-  { key: '150g', label: '150 g', grams: 150 },
-  { key: 'egg', label: '1 whole egg', grams: 50 },
-];
+function normalizeImageMime(mimeType, uri) {
+  const lower = String(mimeType || '').trim().toLowerCase();
+  if (lower === 'image/jpg' || lower === 'image/jpeg') return 'image/jpeg';
+  if (lower === 'image/png' || lower === 'image/webp') return lower;
+  const u = String(uri || '').toLowerCase();
+  if (u.endsWith('.png')) return 'image/png';
+  if (u.endsWith('.webp')) return 'image/webp';
+  return 'image/jpeg';
+}
+
+function cleanPortionLabel(portionLabel) {
+  return String(portionLabel || '')
+    .trim()
+    .replace(/\s*\(\d+(?:\.\d+)?\s*g\)$/i, '')
+    .trim();
+}
+
+function formatPortionBadge(portionLabel, grams) {
+  const roundedGrams = Math.round(Number(grams) || 100);
+  const cleaned = cleanPortionLabel(portionLabel);
+  if (!cleaned || /^\d+(?:\.\d+)?\s*g$/i.test(cleaned)) {
+    return `${roundedGrams}g`;
+  }
+  return `${cleaned} (${roundedGrams}g)`;
+}
+
+function getPortionPresetsForItem(item) {
+  const lower = String(item?.name || '').toLowerCase();
+  if (/\b(roti|chapati|naan|paratha)\b/i.test(lower)) {
+    return [
+      { key: '1roti', label: '1 roti', grams: 35 },
+      { key: '2roti', label: '2 rotis', grams: 70 },
+      { key: '100g', label: '100g', grams: 100 },
+      { key: '150g', label: '150g', grams: 150 },
+    ];
+  }
+  if (/\begg\b/i.test(lower)) {
+    return [
+      { key: '1egg', label: '1 whole egg', grams: 50 },
+      { key: '2egg', label: '2 eggs', grams: 100 },
+      { key: '150g', label: '150g', grams: 150 },
+      { key: '200g', label: '200g', grams: 200 },
+    ];
+  }
+  const baseServing = Math.round(Number(item?.baseServingGrams || item?.grams) || 0);
+  const stdGrams = [100, 150, 200, 250];
+  const presets = stdGrams.map((g) => ({ key: `${g}g`, label: `${g}g`, grams: g }));
+  if (baseServing > 0) {
+    presets.push({ key: 'serving', label: '1 serving', grams: baseServing });
+  }
+  return presets;
+}
+
+function resolveInitialPresetKey(item, presets) {
+  const g = Math.round(Number(item?.grams) || 100);
+  const label = cleanPortionLabel(item?.portionLabel).toLowerCase();
+  const byLabel = presets.find((p) => p.label.toLowerCase() === label && Math.round(p.grams) === g);
+  if (byLabel) return byLabel.key;
+  const byExactGrams = presets.find((p) => Math.round(p.grams) === g && p.key !== 'serving');
+  if (byExactGrams) return byExactGrams.key;
+  const servingOpt = presets.find((p) => p.key === 'serving');
+  return servingOpt ? servingOpt.key : presets[0].key;
+}
 
 function parseServingGrams(raw) {
   if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return raw;
@@ -190,6 +247,7 @@ export default function FoodScannerModal({
   const [manualFat, setManualFat] = useState('');
 
   // Snap Meal photo state
+  const [selectedPhoto, setSelectedPhoto] = useState(null);
   const [mealHint, setMealHint] = useState('');
   const [analyzingPhoto, setAnalyzingPhoto] = useState(false);
   const [photoError, setPhotoError] = useState('');
@@ -204,6 +262,11 @@ export default function FoodScannerModal({
       setBarcodeError('');
       setPhotoError('');
       setScanningActive(Platform.OS !== 'web');
+    } else {
+      setSelectedPhoto(null);
+      setScannedItems([]);
+      setPhotoError('');
+      setPhotoSource('');
     }
   }, [visible, initialMode, defaultMeal]);
 
@@ -416,33 +479,83 @@ export default function FoodScannerModal({
 
   const analyzePhotoPayload = async (imageBase64, mimeType) => {
     Keyboard.dismiss();
+    const hasPhoto = Boolean(imageBase64 && String(imageBase64).trim().length > 32);
+    const trimmedHint = mealHint.trim();
+    if (!hasPhoto && !trimmedHint) {
+      setPhotoError('Take or select a meal photo, or enter a short meal hint first.');
+      return;
+    }
+
     setAnalyzingPhoto(true);
     setPhotoError('');
     try {
       await ensureGuestSession();
       const resp = await apiFetch('/nutrition/scan-photo', {
         method: 'POST',
-        timeoutMs: 12000,
+        timeoutMs: 25000,
         body: JSON.stringify({
-          imageBase64: imageBase64 || null,
-          mimeType: mimeType || 'image/jpeg',
+          imageBase64: hasPhoto ? imageBase64 : null,
+          mimeType: normalizeImageMime(mimeType),
           mealType: mealName,
-          hintText: mealHint.trim() || null,
+          hintText: trimmedHint || null,
         }),
       });
+
+      if (resp?.source === 'vision-error' || resp?.error) {
+        setPhotoSource('vision-error');
+        setScannedItems([]);
+        setPhotoError(
+          resp?.error ||
+            'AI Vision could not analyze this photo right now. Retry or add a brief meal hint below.'
+        );
+        return;
+      }
+
+      const itemsList = Array.isArray(resp?.items) ? resp.items : [];
+      if (hasPhoto && !trimmedHint && resp?.source !== 'vision') {
+        setPhotoSource('vision-error');
+        setScannedItems([]);
+        setPhotoError(
+          'AI Vision is unavailable right now. Check your network/API configuration or enter a brief meal hint.'
+        );
+        return;
+      }
+
       setPhotoSource(resp?.source || 'catalog-fallback');
       setScannedItems(
-        Array.isArray(resp?.items)
-          ? resp.items.map((item, idx) => ({ ...item, _key: `${idx}-${item.name}` }))
-          : []
+        itemsList.map((item, idx) => {
+          const enriched = {
+            ...item,
+            _key: `${idx}-${item.name}`,
+            baseServingGrams: item.grams || 100,
+          };
+          const presets = getPortionPresetsForItem(enriched);
+          enriched.selectedPresetKey = resolveInitialPresetKey(enriched, presets);
+          return enriched;
+        })
       );
-    } catch {
+    } catch (err) {
+      if (hasPhoto && !trimmedHint) {
+        setPhotoSource('vision-error');
+        setScannedItems([]);
+        setPhotoError(
+          err?.message ||
+            'AI Vision service unreachable — check your Wi-Fi connection to FitForge.API or enter a meal hint.'
+        );
+        return;
+      }
       setPhotoSource('offline-fallback');
       setScannedItems(
-        buildOfflinePhotoFallback(mealName, mealHint).map((item, idx) => ({
-          ...item,
-          _key: `off-${idx}-${item.name}`,
-        }))
+        buildOfflinePhotoFallback(mealName, mealHint).map((item, idx) => {
+          const enriched = {
+            ...item,
+            _key: `off-${idx}-${item.name}`,
+            baseServingGrams: item.grams || 100,
+          };
+          const presets = getPortionPresetsForItem(enriched);
+          enriched.selectedPresetKey = resolveInitialPresetKey(enriched, presets);
+          return enriched;
+        })
       );
     } finally {
       setAnalyzingPhoto(false);
@@ -451,14 +564,16 @@ export default function FoodScannerModal({
 
   const handleAnalyzeMeal = () => {
     Keyboard.dismiss();
-    return analyzePhotoPayload(null, 'image/jpeg');
+    return analyzePhotoPayload(
+      selectedPhoto?.base64 || null,
+      selectedPhoto?.mimeType || 'image/jpeg'
+    );
   };
 
   const handleCapturePhoto = async () => {
     setPhotoError('');
     if (Platform.OS === 'web') {
-      await analyzePhotoPayload(null, 'image/jpeg');
-      return;
+      return handlePickFromGallery();
     }
     try {
       const perm = await ImagePicker.requestCameraPermissionsAsync();
@@ -467,16 +582,27 @@ export default function FoodScannerModal({
         return;
       }
       const res = await ImagePicker.launchCameraAsync({
+        mediaTypes: ['images'],
         base64: true,
-        quality: 0.6,
+        quality: 0.7,
         allowsEditing: false,
       });
       if (!res.canceled && res.assets?.[0]) {
         const asset = res.assets[0];
-        await analyzePhotoPayload(asset.base64 || null, asset.mimeType || 'image/jpeg');
+        if (!asset.base64) {
+          setPhotoError('Could not read camera image data. Please try again.');
+          return;
+        }
+        setSelectedPhoto({
+          uri: asset.uri,
+          base64: asset.base64,
+          mimeType: normalizeImageMime(asset.mimeType, asset.uri),
+        });
+        setScannedItems([]);
+        setPhotoSource('');
       }
     } catch {
-      setPhotoError('Camera unavailable on this device. Analyzing from gallery or meal hint instead.');
+      setPhotoError('Camera unavailable on this device. Choose from gallery or enter a meal hint.');
     }
   };
 
@@ -493,11 +619,21 @@ export default function FoodScannerModal({
       const res = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         base64: true,
-        quality: 0.6,
+        quality: 0.7,
       });
       if (!res.canceled && res.assets?.[0]) {
         const asset = res.assets[0];
-        await analyzePhotoPayload(asset.base64 || null, asset.mimeType || 'image/jpeg');
+        if (!asset.base64) {
+          setPhotoError('Could not read selected image bytes. Please choose a JPEG or PNG photo.');
+          return;
+        }
+        setSelectedPhoto({
+          uri: asset.uri,
+          base64: asset.base64,
+          mimeType: normalizeImageMime(asset.mimeType, asset.uri),
+        });
+        setScannedItems([]);
+        setPhotoSource('');
       }
     } catch {
       setPhotoError('Could not open image library.');
@@ -512,6 +648,7 @@ export default function FoodScannerModal({
         const factor = grams / 100;
         return {
           ...item,
+          selectedPresetKey: portionOption.key,
           portionLabel: portionOption.label,
           grams,
           calories: Math.round((item.caloriesPer100g || 0) * factor),
@@ -930,10 +1067,46 @@ export default function FoodScannerModal({
                     </Pressable>
                   </View>
 
+                  {selectedPhoto?.uri ? (
+                    <View style={styles.photoPreviewBox}>
+                      <Image
+                        source={{ uri: selectedPhoto.uri }}
+                        style={styles.photoPreviewImg}
+                        resizeMode="cover"
+                        accessibilityLabel="Selected meal photo preview"
+                      />
+                      <View style={styles.photoPreviewActions}>
+                        <Pressable
+                          onPress={handlePickFromGallery}
+                          accessibilityRole="button"
+                          accessibilityLabel="Change selected meal photo"
+                          style={[styles.photoActionBtn, FLOATING_BORDER]}
+                        >
+                          <Ionicons name="swap-horizontal-outline" size={16} color={COLORS.coral} />
+                          <Text style={styles.photoActionText}>Change</Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() => {
+                            setSelectedPhoto(null);
+                            setScannedItems([]);
+                            setPhotoError('');
+                            setPhotoSource('');
+                          }}
+                          accessibilityRole="button"
+                          accessibilityLabel="Remove selected meal photo"
+                          style={[styles.photoActionBtn, FLOATING_BORDER]}
+                        >
+                          <Ionicons name="trash-outline" size={16} color={COLORS.danger} />
+                          <Text style={[styles.photoActionText, { color: COLORS.danger }]}>Remove</Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  ) : null}
+
                   <NeuInput
                     value={mealHint}
                     onChangeText={setMealHint}
-                    placeholder="Optional meal hint (e.g. 2 roti, dal, paneer)"
+                    placeholder="Optional meal hint (e.g. chicken biryani, raita)"
                     accessibilityLabel="Meal photo description hint"
                   />
 
@@ -976,57 +1149,61 @@ export default function FoodScannerModal({
                       </View>
                     </HeroFloatingCard>
 
-                    {scannedItems.map((item) => (
-                      <FloatingCard key={item._key} style={styles.dishCard}>
-                        <View style={styles.dishHeader}>
-                          <View style={{ flex: 1 }}>
-                            <Text style={styles.dishName}>{item.name}</Text>
-                            <Text style={styles.dishMeta}>
-                              {item.portionLabel} ({item.grams}g) · {item.calories} kcal · P {item.protein}g · C {item.carbs}g · F {item.fat}g
-                            </Text>
+                    {scannedItems.map((item) => {
+                      const presets = getPortionPresetsForItem(item);
+                      const subtitlePortion = formatPortionBadge(item.portionLabel, item.grams);
+                      return (
+                        <FloatingCard key={item._key} style={styles.dishCard}>
+                          <View style={styles.dishHeader}>
+                            <View style={{ flex: 1 }}>
+                              <Text style={styles.dishName}>{item.name}</Text>
+                              <Text style={styles.dishMeta}>
+                                {subtitlePortion} · {item.calories} kcal · P {item.protein}g · C {item.carbs}g · F {item.fat}g
+                              </Text>
+                            </View>
+                            <Pressable
+                              onPress={() => handleRemoveScannedItem(item._key)}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Remove ${item.name}`}
+                              style={styles.removeDishBtn}
+                            >
+                              <Ionicons name="trash-outline" size={16} color={COLORS.coral} />
+                            </Pressable>
                           </View>
-                          <Pressable
-                            onPress={() => handleRemoveScannedItem(item._key)}
-                            accessibilityRole="button"
-                            accessibilityLabel={`Remove ${item.name}`}
-                            style={styles.removeDishBtn}
-                          >
-                            <Ionicons name="trash-outline" size={16} color={COLORS.coral} />
-                          </Pressable>
-                        </View>
 
-                        <View style={styles.pillWrapRow}>
-                          {HOUSEHOLD_PORTIONS.map((portion) => {
-                            const selected = Number(item.grams) === portion.grams;
-                            return (
-                              <Pressable
-                                key={portion.key}
-                                onPress={() => handleChangeScannedPortion(item._key, portion)}
-                                accessibilityRole="button"
-                                accessibilityState={{ selected }}
-                                accessibilityLabel={`${item.name} portion ${portion.label}`}
-                                style={[
-                                  styles.pillBtn,
-                                  selected ? styles.pillBtnNavy : [styles.pillBtnLight, FLOATING_BORDER],
-                                ]}
-                              >
-                                <Text
+                          <View style={styles.pillWrapRow}>
+                            {presets.map((portion) => {
+                              const selected = item.selectedPresetKey === portion.key;
+                              return (
+                                <Pressable
+                                  key={portion.key}
+                                  onPress={() => handleChangeScannedPortion(item._key, portion)}
+                                  accessibilityRole="button"
+                                  accessibilityState={{ selected }}
+                                  accessibilityLabel={`${item.name} portion ${portion.label}`}
                                   style={[
-                                    selected ? styles.pillTextDark : styles.pillTextLight,
-                                    styles.pillLabelWrap,
+                                    styles.pillBtn,
+                                    selected ? styles.pillBtnNavy : [styles.pillBtnLight, FLOATING_BORDER],
                                   ]}
-                                  numberOfLines={2}
-                                  adjustsFontSizeToFit
-                                  minimumFontScale={0.85}
                                 >
-                                  {portion.label}
-                                </Text>
-                              </Pressable>
-                            );
-                          })}
-                        </View>
-                      </FloatingCard>
-                    ))}
+                                  <Text
+                                    style={[
+                                      selected ? styles.pillTextDark : styles.pillTextLight,
+                                      styles.pillLabelWrap,
+                                    ]}
+                                    numberOfLines={2}
+                                    adjustsFontSizeToFit
+                                    minimumFontScale={0.85}
+                                  >
+                                    {portion.label}
+                                  </Text>
+                                </Pressable>
+                              );
+                            })}
+                          </View>
+                        </FloatingCard>
+                      );
+                    })}
 
                     <GradientPillButton
                       title={`Log All Items to ${mealName}`}
@@ -1286,6 +1463,19 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     color: COLORS.textPrimary,
+  },
+  photoPreviewBox: {
+    gap: 10,
+  },
+  photoPreviewImg: {
+    width: '100%',
+    height: 180,
+    borderRadius: RADII.md,
+    backgroundColor: COLORS.inset,
+  },
+  photoPreviewActions: {
+    flexDirection: 'row',
+    gap: 10,
   },
   dishCard: {
     gap: 10,

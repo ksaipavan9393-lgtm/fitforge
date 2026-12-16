@@ -49,7 +49,8 @@ public class AuthController : ControllerBase
     }
 
     public record ForgotPasswordRequest([Required, EmailAddress] string Email);
-    public record ResetPasswordRequest([Required, EmailAddress] string Email, [Required] string Token, [Required, MinLength(8)] string NewPassword);
+    public record VerifyResetCodeRequest([Required, EmailAddress] string Email, [Required] string Code);
+    public record ResetPasswordRequest([Required, EmailAddress] string Email, string? Token, string? Code, [Required, MinLength(8)] string NewPassword);
     public record GuestSessionRequest([Required, MinLength(16), MaxLength(128)] string DeviceId);
 
     [HttpPost("guest")]
@@ -455,6 +456,54 @@ public class AuthController : ControllerBase
         });
     }
 
+    [HttpPost("verify-reset-code")]
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status423Locked)]
+    public IActionResult VerifyResetCode([FromBody] VerifyResetCodeRequest request)
+    {
+        if (!ModelState.IsValid || string.IsNullOrWhiteSpace(request.Code))
+            return BadRequest(new { error = "Email and 6-digit reset code are required." });
+
+        var normalizedEmail = request.Email.Trim().ToLowerInvariant();
+        var user = _context.Users.FirstOrDefault(u => u.Email.ToLower() == normalizedEmail);
+        if (user == null)
+            return BadRequest(new { error = "Invalid or expired reset code" });
+
+        if (user.IsLockedOut && user.LockEndTime.HasValue && user.LockEndTime.Value > DateTime.UtcNow)
+            return StatusCode(StatusCodes.Status423Locked, new { error = "Account temporarily locked due to multiple failed attempts." });
+
+        var incomingHash = HashToken(request.Code.Trim());
+        if (string.IsNullOrEmpty(user.PasswordResetToken) ||
+            !user.PasswordResetTokenExpiry.HasValue ||
+            user.PasswordResetTokenExpiry.Value < DateTime.UtcNow ||
+            !CryptographicOperations.FixedTimeEquals(
+                Encoding.UTF8.GetBytes(user.PasswordResetToken),
+                Encoding.UTF8.GetBytes(incomingHash)))
+        {
+            user.FailedLoginAttempts++;
+            if (user.FailedLoginAttempts >= MaxFailedAttempts)
+            {
+                user.IsLockedOut = true;
+                user.LockEndTime = DateTime.UtcNow.Add(LockoutDuration);
+            }
+            user.LastModifiedOn = DateTime.UtcNow;
+            _context.SaveChanges();
+            return BadRequest(new { error = "Invalid or expired reset code" });
+        }
+
+        if (user.FailedLoginAttempts > 0)
+        {
+            user.FailedLoginAttempts = 0;
+            user.LastModifiedOn = DateTime.UtcNow;
+            _context.SaveChanges();
+        }
+
+        return Ok(new { verified = true, message = "OTP verified" });
+    }
+
     [HttpPost("reset-password")]
     [AllowAnonymous]
     [EnableRateLimiting("auth")]
@@ -463,8 +512,12 @@ public class AuthController : ControllerBase
     [ProducesResponseType(StatusCodes.Status423Locked)]
     public IActionResult ResetPassword([FromBody] ResetPasswordRequest request)
     {
-        if (!ModelState.IsValid)
-            return BadRequest(ModelState);
+        var rawToken = !string.IsNullOrWhiteSpace(request.Code)
+            ? request.Code.Trim()
+            : (request.Token?.Trim() ?? string.Empty);
+
+        if (!ModelState.IsValid || string.IsNullOrWhiteSpace(rawToken))
+            return BadRequest(new { error = "Email, reset code, and a valid new password (min 8 chars) are required." });
 
         var normalizedEmail = request.Email.Trim().ToLowerInvariant();
         var user = _context.Users.FirstOrDefault(u => u.Email.ToLower() == normalizedEmail);
@@ -475,7 +528,7 @@ public class AuthController : ControllerBase
         if (user.IsLockedOut && user.LockEndTime.HasValue && user.LockEndTime.Value > DateTime.UtcNow)
             return StatusCode(StatusCodes.Status423Locked, new { error = "Account temporarily locked due to multiple failed attempts." });
 
-        var incomingHash = HashToken(request.Token.Trim());
+        var incomingHash = HashToken(rawToken);
         if (string.IsNullOrEmpty(user.PasswordResetToken) ||
             !user.PasswordResetTokenExpiry.HasValue ||
             user.PasswordResetTokenExpiry.Value < DateTime.UtcNow ||

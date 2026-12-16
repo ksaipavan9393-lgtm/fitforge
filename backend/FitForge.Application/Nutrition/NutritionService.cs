@@ -534,6 +534,7 @@ public class NutritionService : FoodService, INutritionService
             .Where(f => !IsStandaloneCurd(f.Name))
             .ToList();
 
+        var hasRealImage = !string.IsNullOrWhiteSpace(request.ImageBase64) && request.ImageBase64.Trim().Length > 32;
         if (!string.IsNullOrWhiteSpace(request.ImageBase64) && _aiClient != null)
         {
             var cleanBase64 = request.ImageBase64.Trim();
@@ -558,6 +559,17 @@ public class NutritionService : FoodService, INutritionService
                     Source = "vision",
                     MealType = mealType,
                     Items = parsedItems
+                };
+            }
+
+            if (hasRealImage && string.IsNullOrWhiteSpace(request.HintText))
+            {
+                return new ScanMealPhotoResponse
+                {
+                    Source = "vision-error",
+                    Error = "AI Vision could not analyze this photo right now. Check your backend connection/API key or enter a meal hint.",
+                    MealType = mealType,
+                    Items = new List<ScannedMealItemDto>()
                 };
             }
         }
@@ -591,8 +603,9 @@ public class NutritionService : FoodService, INutritionService
 
         try
         {
-            var match = Regex.Match(rawJsonText, @"\[[\s\S]*\]");
-            var jsonPayload = match.Success ? match.Value : rawJsonText;
+            var cleanedRaw = Regex.Replace(rawJsonText.Trim(), @"^```(?:json)?\s*|\s*```$", string.Empty, RegexOptions.IgnoreCase);
+            var match = Regex.Match(cleanedRaw, @"\[[\s\S]*\]");
+            var jsonPayload = match.Success ? match.Value : cleanedRaw;
             using var doc = JsonDocument.Parse(jsonPayload);
             if (doc.RootElement.ValueKind != JsonValueKind.Array)
                 return results;
@@ -614,14 +627,18 @@ public class NutritionService : FoodService, INutritionService
                     ? Math.Clamp(cfVal, 0.1, 1.0)
                     : 0.85;
                 var portionLabel = el.TryGetProperty("portionLabel", out var plEl) && !string.IsNullOrWhiteSpace(plEl.GetString())
-                    ? plEl.GetString()!.Trim()
-                    : $"{Math.Round(grams)} g";
+                    ? Regex.Replace(plEl.GetString()!.Trim(), @"\s*\(\d+(?:\.\d+)?\s*g\)$", string.Empty, RegexOptions.IgnoreCase).Trim()
+                    : $"{Math.Round(grams)}g";
 
                 var catalogMatch = catalog.FirstOrDefault(f =>
                     f.Name.Equals(name, StringComparison.OrdinalIgnoreCase) ||
                     f.Name.Contains(name, StringComparison.OrdinalIgnoreCase));
 
-                var scale = 100.0 / grams;
+                var per100Cal = (int)Math.Round(Math.Clamp(cal * 100.0 / grams, 0, 1200));
+                var per100Pro = (int)Math.Round(Math.Clamp(pro * 100.0 / grams, 0, 100));
+                var per100Carb = (int)Math.Round(Math.Clamp(carb * 100.0 / grams, 0, 100));
+                var per100Fat = (int)Math.Round(Math.Clamp(fat * 100.0 / grams, 0, 100));
+                var preferVisionNutrition = cal > 0;
                 results.Add(new ScannedMealItemDto
                 {
                     FoodItemId = catalogMatch?.Id,
@@ -632,10 +649,10 @@ public class NutritionService : FoodService, INutritionService
                     Protein = (int)Math.Round(Math.Clamp(pro, 0, 300)),
                     Carbs = (int)Math.Round(Math.Clamp(carb, 0, 400)),
                     Fat = (int)Math.Round(Math.Clamp(fat, 0, 200)),
-                    CaloriesPer100g = catalogMatch?.CaloriesPer100g ?? (int)Math.Round(Math.Clamp(cal * scale, 0, 1200)),
-                    ProteinPer100g = catalogMatch?.ProteinPer100g ?? (int)Math.Round(Math.Clamp(pro * scale, 0, 100)),
-                    CarbsPer100g = catalogMatch?.CarbsPer100g ?? (int)Math.Round(Math.Clamp(carb * scale, 0, 100)),
-                    FatPer100g = catalogMatch?.FatPer100g ?? (int)Math.Round(Math.Clamp(fat * scale, 0, 100)),
+                    CaloriesPer100g = preferVisionNutrition ? per100Cal : (catalogMatch?.CaloriesPer100g ?? per100Cal),
+                    ProteinPer100g = preferVisionNutrition ? per100Pro : (catalogMatch?.ProteinPer100g ?? per100Pro),
+                    CarbsPer100g = preferVisionNutrition ? per100Carb : (catalogMatch?.CarbsPer100g ?? per100Carb),
+                    FatPer100g = preferVisionNutrition ? per100Fat : (catalogMatch?.FatPer100g ?? per100Fat),
                     Confidence = Math.Round(conf, 2)
                 });
                 if (results.Count >= 6) break;
@@ -702,23 +719,23 @@ public class NutritionService : FoodService, INutritionService
 
         if (lower.Contains("roti") || lower.Contains("chapati"))
         {
-            portionLabel = "1 roti (35g)";
+            portionLabel = "1 roti";
             grams = 35;
         }
         else if (lower.Contains("egg"))
         {
-            portionLabel = "1 whole egg (50g)";
+            portionLabel = "1 whole egg";
             grams = 50;
         }
         else if (lower.Contains("dal") || lower.Contains("sabzi") || lower.Contains("rajma") || lower.Contains("chole") || lower.Contains("rice"))
         {
-            portionLabel = "1 katori (150g)";
+            portionLabel = "1 katori";
             grams = 150;
         }
         else
         {
             grams = food.ServingSizeDefault > 0 ? food.ServingSizeDefault : 100;
-            portionLabel = Math.Abs(grams - 100) < 0.1 ? "100 g" : $"{Math.Round(grams)} g";
+            portionLabel = $"{Math.Round(grams)}g";
         }
 
         var factor = grams / 100.0;

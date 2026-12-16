@@ -159,20 +159,26 @@ public class AIClient : IAIClient
         string? hintText,
         CancellationToken cancellationToken = default)
     {
+        var geminiKey = Environment.GetEnvironmentVariable("GEMINI_API_KEY") ?? _configuration["AI:GeminiApiKey"];
         var openRouterKey = Environment.GetEnvironmentVariable("OPENROUTER_API_KEY");
-        var freeLlmKey = Environment.GetEnvironmentVariable("FREELLMAPI_API_KEY");
         var nvidiaKey = Environment.GetEnvironmentVariable("NVIDIA_API_KEY");
         var genericKey = Environment.GetEnvironmentVariable("AI_API_KEY") ?? _configuration["AI:ApiKey"];
+        var freeLlmKey = Environment.GetEnvironmentVariable("FREELLMAPI_API_KEY");
+        var configuredVisionBase = Environment.GetEnvironmentVariable("AI_VISION_BASE_URL")
+            ?? Environment.GetEnvironmentVariable("AI_BASE_URL")
+            ?? _configuration["AI:BaseUrl"];
 
         string? apiKey = null;
         string? baseUrl = null;
         string model = "gpt-4o-mini";
 
-        if (!string.IsNullOrWhiteSpace(openRouterKey))
+        if (!string.IsNullOrWhiteSpace(geminiKey))
         {
-            apiKey = openRouterKey;
-            baseUrl = "https://openrouter.ai/api/v1";
-            model = Environment.GetEnvironmentVariable("AI_VISION_MODEL") ?? "meta-llama/llama-3.2-11b-vision-instruct";
+            apiKey = geminiKey;
+            baseUrl = "https://generativelanguage.googleapis.com/v1beta/openai";
+            model = Environment.GetEnvironmentVariable("GEMINI_VISION_MODEL")
+                ?? Environment.GetEnvironmentVariable("AI_VISION_MODEL")
+                ?? "gemini-2.5-flash";
         }
         else if (!string.IsNullOrWhiteSpace(nvidiaKey))
         {
@@ -180,33 +186,43 @@ public class AIClient : IAIClient
             baseUrl = "https://integrate.api.nvidia.com/v1";
             model = Environment.GetEnvironmentVariable("AI_VISION_MODEL") ?? "nvidia/nemotron-3.5-super-vl-120b-a12b";
         }
-        else if (!string.IsNullOrWhiteSpace(freeLlmKey))
+        else if (!string.IsNullOrWhiteSpace(openRouterKey))
         {
-            apiKey = freeLlmKey;
-            baseUrl = Environment.GetEnvironmentVariable("AI_BASE_URL") ?? "https://api.freellmapi.com/v1";
-            model = Environment.GetEnvironmentVariable("AI_VISION_MODEL") ?? Environment.GetEnvironmentVariable("AI_MODEL") ?? "gpt-4o-mini";
+            apiKey = openRouterKey;
+            baseUrl = "https://openrouter.ai/api/v1";
+            model = Environment.GetEnvironmentVariable("AI_VISION_MODEL") ?? "meta-llama/llama-3.2-11b-vision-instruct";
         }
-        else if (!string.IsNullOrWhiteSpace(genericKey))
+        else if (!string.IsNullOrWhiteSpace(genericKey) && !string.IsNullOrWhiteSpace(configuredVisionBase))
         {
             apiKey = genericKey;
-            baseUrl = Environment.GetEnvironmentVariable("AI_BASE_URL") ?? _configuration["AI:BaseUrl"];
-            model = Environment.GetEnvironmentVariable("AI_VISION_MODEL") ?? Environment.GetEnvironmentVariable("AI_MODEL") ?? _configuration["AI:Model"] ?? "gpt-4o-mini";
+            baseUrl = configuredVisionBase;
+            model = Environment.GetEnvironmentVariable("AI_VISION_MODEL")
+                ?? Environment.GetEnvironmentVariable("AI_MODEL")
+                ?? _configuration["AI:Model"]
+                ?? "gpt-4o-mini";
+        }
+        else if (!string.IsNullOrWhiteSpace(freeLlmKey) && !string.IsNullOrWhiteSpace(configuredVisionBase))
+        {
+            apiKey = freeLlmKey;
+            baseUrl = configuredVisionBase;
+            model = Environment.GetEnvironmentVariable("AI_VISION_MODEL")
+                ?? Environment.GetEnvironmentVariable("AI_MODEL")
+                ?? "gpt-4o-mini";
         }
 
         if (string.IsNullOrWhiteSpace(apiKey) || string.IsNullOrWhiteSpace(baseUrl))
             return null;
 
-        var endpoint = baseUrl.TrimEnd('/') + (baseUrl.TrimEnd('/').EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase)
-            ? string.Empty
-            : "/chat/completions");
+        var endpoint = NormalizeChatCompletionsEndpoint(baseUrl);
 
         var systemPrompt =
-            "You inspect meal photos for FitForge. Respond ONLY with a compact JSON array of detected dishes: " +
-            "[{\"name\":\"...\",\"portionLabel\":\"1 katori|1 roti|100 g|1 whole egg\",\"grams\":150,\"calories\":180,\"protein\":8,\"carbs\":22,\"fat\":5,\"confidence\":0.85}]. " +
+            "You inspect meal photos for FitForge. Respond ONLY with a raw JSON array (no markdown fences) of the actual dishes visible in the photo: " +
+            "[{\"name\":\"Chicken Biryani\",\"portionLabel\":\"1 serving\",\"grams\":250,\"calories\":420,\"protein\":24,\"carbs\":48,\"fat\":14,\"confidence\":0.92}]. " +
+            "Estimate total calories, protein, carbs, and fat for the listed grams. For portionLabel use a short label like '1 serving', '1 katori', '1 roti', '1 whole egg', or '100g' without parenthetical gram weights. " +
             "Do NOT output plain curd as a standalone default suggestion.";
         var userText = string.IsNullOrWhiteSpace(hintText)
-            ? $"Identify the dishes and estimate nutrition for this {mealType} plate using Indian household portions when applicable."
-            : $"Identify the dishes for this {mealType} plate (note: {hintText}) using Indian household portions when applicable.";
+            ? $"Identify every dish visible in this {mealType} plate and estimate nutrition macros cleanly."
+            : $"Identify every dish visible in this {mealType} plate (user note: {hintText}) and estimate nutrition macros cleanly.";
 
         try
         {
@@ -214,11 +230,15 @@ public class AIClient : IAIClient
             using var req = new HttpRequestMessage(HttpMethod.Post, endpoint);
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
 
-            var dataUri = $"data:{mimeType};base64,{base64Image}";
-            req.Content = JsonContent.Create(new
+            var cleanMime = string.Equals(mimeType, "image/jpg", StringComparison.OrdinalIgnoreCase)
+                ? "image/jpeg"
+                : (string.IsNullOrWhiteSpace(mimeType) ? "image/jpeg" : mimeType.Trim());
+            var dataUri = $"data:{cleanMime};base64,{base64Image}";
+            var body = new Dictionary<string, object>
             {
-                model,
-                messages = new object[]
+                ["model"] = model,
+                ["max_tokens"] = 900,
+                ["messages"] = new object[]
                 {
                     new { role = "system", content = systemPrompt },
                     new
@@ -231,10 +251,15 @@ public class AIClient : IAIClient
                         }
                     }
                 }
-            });
+            };
+            if (endpoint.Contains("nvidia.com", StringComparison.OrdinalIgnoreCase))
+            {
+                body["chat_template_kwargs"] = new Dictionary<string, object> { ["enable_thinking"] = false };
+            }
+            req.Content = JsonContent.Create(body);
 
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeoutCts.CancelAfter(TimeSpan.FromSeconds(8));
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(20));
 
             using var response = await client.SendAsync(req, timeoutCts.Token);
             if (!response.IsSuccessStatusCode)
@@ -253,7 +278,7 @@ public class AIClient : IAIClient
         }
         catch
         {
-            // Vision provider unavailable or timed out; caller falls back cleanly to local catalog matching.
+            // Vision provider unavailable or timed out; caller handles fallback/error explicitly.
         }
 
         return null;

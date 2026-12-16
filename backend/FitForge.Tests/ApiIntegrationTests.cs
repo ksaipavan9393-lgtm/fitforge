@@ -168,10 +168,28 @@ public class ApiIntegrationTests : IClassFixture<FitForgeTestFactory>
         Assert.False(string.IsNullOrWhiteSpace(resetToken));
         Assert.Matches(@"^\d{6}$", resetToken);
 
+        // Wrong OTP fails verify-reset-code without consuming valid code
+        var badVerify = await client.PostAsJsonAsync("/api/auth/verify-reset-code", new
+        {
+            email,
+            code = "000000"
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, badVerify.StatusCode);
+
+        // Valid OTP verifies cleanly while keeping token active for reset-password
+        var goodVerify = await client.PostAsJsonAsync("/api/auth/verify-reset-code", new
+        {
+            email,
+            code = resetToken
+        });
+        Assert.Equal(HttpStatusCode.OK, goodVerify.StatusCode);
+        var verifyBody = await goodVerify.Content.ReadFromJsonAsync<JsonElement>(JsonOpts);
+        Assert.True(verifyBody.GetProperty("verified").GetBoolean());
+
         var resetResp = await client.PostAsJsonAsync("/api/auth/reset-password", new
         {
             email,
-            token = resetToken,
+            code = resetToken,
             newPassword = "NewPassword123!"
         });
         Assert.Equal(HttpStatusCode.OK, resetResp.StatusCode);
