@@ -92,7 +92,6 @@ export default function NutritionScreen() {
   const [recipeModalOpen, setRecipeModalOpen] = useState(false);
   const [customFoodModalOpen, setCustomFoodModalOpen] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
-  const [scannerMode, setScannerMode] = useState('barcode');
 
   const profile = useFitForgeStore((s) => s.profile);
   const draft = useFitForgeStore((s) => s.draft);
@@ -370,26 +369,22 @@ export default function NutritionScreen() {
                   </View>
                 </View>
 
-                <View style={styles.actionBtnRow}>
-                  <Pressable
-                    onPress={() => setCustomFoodModalOpen(true)}
-                    accessibilityRole="button"
-                    accessibilityLabel="Add custom food"
-                    style={[styles.secondaryActionChip, FLOATING_BORDER]}
+                <Pressable
+                  onPress={() => setScannerOpen(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Snap Meal"
+                  style={styles.snapMealPrimaryWrap}
+                >
+                  <LinearGradient
+                    colors={COLORS.gradient}
+                    start={{ x: 0, y: 0.5 }}
+                    end={{ x: 1, y: 0.5 }}
+                    style={styles.snapMealPrimaryBtn}
                   >
-                    <Ionicons name="add-circle-outline" size={16} color={COLORS.coral} />
-                    <Text style={styles.actionChipText}>+ Custom Food</Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => setRecipeModalOpen(true)}
-                    accessibilityRole="button"
-                    accessibilityLabel="Create recipe"
-                    style={[styles.secondaryActionChip, FLOATING_BORDER]}
-                  >
-                    <Ionicons name="restaurant-outline" size={16} color={COLORS.coral} />
-                    <Text style={styles.actionChipText}>+ Create Recipe</Text>
-                  </Pressable>
-                </View>
+                    <Ionicons name="camera-outline" size={20} color={COLORS.textOnNavy} />
+                    <Text style={styles.snapMealPrimaryText}>Snap Meal</Text>
+                  </LinearGradient>
+                </Pressable>
               </FadeSlideSection>
 
               <FloatingCard animated style={styles.ringsCard}>
@@ -555,34 +550,6 @@ export default function NutritionScreen() {
                     style={{ flex: 1 }}
                   />
                 </View>
-              </FloatingCard>
-
-                <View style={styles.actionBtnRow}>
-                  <Pressable
-                    onPress={() => {
-                      setScannerMode('barcode');
-                      setScannerOpen(true);
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel="Scan Barcode"
-                    style={[styles.secondaryActionChip, FLOATING_BORDER]}
-                  >
-                    <Ionicons name="barcode-outline" size={16} color={COLORS.coral} />
-                    <Text style={styles.actionChipText}>Scan Barcode</Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => {
-                      setScannerMode('photo');
-                      setScannerOpen(true);
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel="Snap Meal"
-                    style={[styles.secondaryActionChip, FLOATING_BORDER]}
-                  >
-                    <Ionicons name="camera-outline" size={16} color={COLORS.coral} />
-                    <Text style={styles.actionChipText}>Snap Meal</Text>
-                  </Pressable>
-                </View>
 
                 <NeuInput
                   variant="navy"
@@ -593,42 +560,64 @@ export default function NutritionScreen() {
                   accessibilityLabel="Search foods"
                 />
 
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                keyboardShouldPersistTaps="handled"
-                contentContainerStyle={styles.categoryRow}
-              >
-                {CATEGORIES.map((cat) => {
-                  const active = category === cat.key;
-                  return (
-                    <Pressable
-                      key={cat.key}
-                      onPress={() => setCategory(cat.key)}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: active }}
-                      accessibilityLabel={`Filter by ${cat.label}`}
-                      style={[
-                        styles.catPill,
-                        !active && [styles.catPillInactive, FLOATING_BORDER],
-                      ]}
-                    >
-                      {active ? (
-                        <LinearGradient
-                          colors={COLORS.gradient}
-                          start={{ x: 0, y: 0.5 }}
-                          end={{ x: 1, y: 0.5 }}
-                          style={styles.catGradient}
-                        >
-                          <Text style={styles.catTextActive}>{cat.label}</Text>
-                        </LinearGradient>
-                      ) : (
-                        <Text style={styles.catTextInactive}>{cat.label}</Text>
-                      )}
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  keyboardShouldPersistTaps="handled"
+                  contentContainerStyle={styles.categoryRow}
+                >
+                  {CATEGORIES.map((cat) => {
+                    const active = category === cat.key;
+                    return (
+                      <Pressable
+                        key={cat.key}
+                        onPress={() => setCategory(cat.key)}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
+                        accessibilityLabel={`Filter by ${cat.label}`}
+                        style={[
+                          styles.catPill,
+                          !active && [styles.catPillInactive, FLOATING_BORDER],
+                        ]}
+                      >
+                        {active ? (
+                          <LinearGradient
+                            colors={COLORS.gradient}
+                            start={{ x: 0, y: 0.5 }}
+                            end={{ x: 1, y: 0.5 }}
+                            style={styles.catGradient}
+                          >
+                            <Text style={styles.catTextActive}>{cat.label}</Text>
+                          </LinearGradient>
+                        ) : (
+                          <Text style={styles.catTextInactive}>{cat.label}</Text>
+                        )}
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+
+                <View style={styles.actionBtnRow}>
+                  <Pressable
+                    onPress={() => setCustomFoodModalOpen(true)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Add custom food"
+                    style={[styles.secondaryActionChip, FLOATING_BORDER]}
+                  >
+                    <Ionicons name="add-circle-outline" size={16} color={COLORS.coral} />
+                    <Text style={styles.actionChipText}>+ Custom Food</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setRecipeModalOpen(true)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Create recipe"
+                    style={[styles.secondaryActionChip, FLOATING_BORDER]}
+                  >
+                    <Ionicons name="restaurant-outline" size={16} color={COLORS.coral} />
+                    <Text style={styles.actionChipText}>+ Create Recipe</Text>
+                  </Pressable>
+                </View>
+              </FloatingCard>
 
               {isLoading ? <NutritionSkeleton /> : null}
             </View>
@@ -752,7 +741,6 @@ export default function NutritionScreen() {
 
         <FoodScannerModal
           visible={scannerOpen}
-          initialMode={scannerMode}
           defaultMeal={activeMeal}
           onClose={() => setScannerOpen(false)}
           onLogged={() => {
@@ -798,11 +786,32 @@ const styles = StyleSheet.create({
     color: COLORS.textMuted,
     marginTop: 2,
   },
+  snapMealPrimaryWrap: {
+    marginTop: 12,
+    borderRadius: RADII.pill,
+    overflow: 'hidden',
+  },
+  snapMealPrimaryBtn: {
+    width: '100%',
+    minHeight: 50,
+    borderRadius: RADII.pill,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+  },
+  snapMealPrimaryText: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: COLORS.textOnNavy,
+  },
   actionBtnRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: GRID_GAP,
-    marginTop: 10,
+    marginTop: 4,
   },
   secondaryActionChip: {
     flex: 1,

@@ -780,5 +780,10 @@ public class ApiIntegrationTests : IClassFixture<FitForgeTestFactory>
         Assert.Equal(HttpStatusCode.OK, aiFollowUp.StatusCode);
         var msgs = await client.GetFromJsonAsync<JsonElement[]>($"/api/ai/conversations/{convoId}/messages", JsonOpts);
         Assert.True(msgs!.Length >= 4);
+
+        var sanitized = FitForge.Application.AI.AIService.SanitizeCoachReply("### Push Day<br/>• Bench Press<br><li>Overhead Press</li><p>Rest 2 min</p>");
+        Assert.DoesNotContain("<br", sanitized, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("<li>", sanitized, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("### Push Day\n• Bench Press\n• Overhead Press\nRest 2 min", sanitized);
     }
 }
