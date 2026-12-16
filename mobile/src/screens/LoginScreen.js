@@ -178,7 +178,7 @@ export default function LoginScreen({ navigation, route }) {
                 style={[styles.modeBtn, isRegister && styles.modeBtnActive]}
               >
                 <Text style={[styles.modeText, isRegister && styles.modeTextActive]}>
-                  Register
+                  Create Account
                 </Text>
               </Pressable>
             </View>
@@ -225,7 +225,7 @@ export default function LoginScreen({ navigation, route }) {
               value={password}
               onChangeText={setPassword}
               secureTextEntry
-              autoComplete="password"
+              autoComplete={isRegister ? 'new-password' : 'current-password'}
               accessibilityLabel="Password"
               style={styles.inputGap}
             />
@@ -302,7 +302,7 @@ const styles = StyleSheet.create({
   brand: {
     fontSize: 13,
     fontWeight: '700',
-    color: COLORS.coral,
+    color: COLORS.coralText,
     marginBottom: 4,
   },
   title: {
@@ -378,7 +378,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   linkText: {
-    color: COLORS.coral,
+    color: COLORS.coralText,
     fontSize: 14,
     fontWeight: '700',
   },
@@ -404,7 +404,7 @@ const styles = StyleSheet.create({
   legalLinkText: {
     fontSize: 12,
     fontWeight: '700',
-    color: COLORS.coral,
+    color: COLORS.coralText,
     textDecorationLine: 'underline',
     textAlign: 'center',
   },

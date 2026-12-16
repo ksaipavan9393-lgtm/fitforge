@@ -16,6 +16,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
+using Npgsql;
 
 static RateLimitPartition<string> BuildUserOrIpPartition(HttpContext httpContext, int permitLimit)
 {
@@ -39,8 +40,21 @@ builder.WebHost.ConfigureKestrel(options =>
     options.Limits.MaxRequestBodySize = 12 * 1024 * 1024;
 });
 
-var connectionString = builder.Configuration.GetConnectionString("DefaultConnection") ?? "Data Source=fitforge.db";
-builder.Services.AddDbContext<FitForgeDbContext>(options => options.UseSqlite(connectionString));
+var rawDatabaseUrl = Environment.GetEnvironmentVariable("DATABASE_URL");
+var rawConnectionString = !string.IsNullOrWhiteSpace(rawDatabaseUrl)
+    ? rawDatabaseUrl.Trim()
+    : (builder.Configuration.GetConnectionString("DefaultConnection") ?? "Data Source=fitforge.db").Trim();
+
+if (IsPostgresConnectionString(rawConnectionString))
+{
+    AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
+    var npgsqlConnectionString = BuildPostgresConnectionString(rawConnectionString);
+    builder.Services.AddDbContext<FitForgeDbContext>(options => options.UseNpgsql(npgsqlConnectionString));
+}
+else
+{
+    builder.Services.AddDbContext<FitForgeDbContext>(options => options.UseSqlite(rawConnectionString));
+}
 
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddProblemDetails();
@@ -52,8 +66,12 @@ builder.Services.AddSwaggerGen();
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
-    options.KnownNetworks.Clear();
-    options.KnownProxies.Clear();
+    options.ForwardLimit = 1;
+    if (!builder.Environment.IsDevelopment())
+    {
+        options.KnownNetworks.Clear();
+        options.KnownProxies.Clear();
+    }
 });
 
 builder.Services.AddRateLimiter(options =>
@@ -150,10 +168,12 @@ builder.Services.AddAuthentication(options =>
             }
 
             var db = context.HttpContext.RequestServices.GetRequiredService<FitForgeDbContext>();
-            var userExists = await db.Users.AsNoTracking().AnyAsync(u => u.Id == userId);
-            if (!userExists)
+            var hasActiveSession = await db.RefreshTokens
+                .AsNoTracking()
+                .AnyAsync(r => r.UserId == userId && !r.IsRevoked && r.Expires > DateTime.UtcNow && r.User != null);
+            if (!hasActiveSession)
             {
-                context.Fail("Account no longer exists.");
+                context.Fail("Session has expired or been logged out.");
             }
         }
     };
@@ -187,7 +207,14 @@ var app = builder.Build();
 using (var scope = app.Services.CreateScope())
 {
     var dbContext = scope.ServiceProvider.GetRequiredService<FitForgeDbContext>();
-    dbContext.Database.Migrate();
+    if (dbContext.Database.IsSqlite())
+    {
+        dbContext.Database.Migrate();
+    }
+    else
+    {
+        dbContext.Database.EnsureCreated();
+    }
     DbSeeder.Seed(dbContext);
 }
 
@@ -261,6 +288,52 @@ static void LoadDotEnvFile()
         }
         break;
     }
+}
+
+static bool IsPostgresConnectionString(string value) =>
+    value.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase) ||
+    value.StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase) ||
+    (value.Contains("Host=", StringComparison.OrdinalIgnoreCase) && value.Contains("Database=", StringComparison.OrdinalIgnoreCase));
+
+static string BuildPostgresConnectionString(string input)
+{
+    if (!input.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase) &&
+        !input.StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase))
+    {
+        return input;
+    }
+
+    var uri = new Uri(input);
+    var userInfo = uri.UserInfo.Split(':', 2);
+    var username = userInfo.Length > 0 ? Uri.UnescapeDataString(userInfo[0]) : string.Empty;
+    var password = userInfo.Length > 1 ? Uri.UnescapeDataString(userInfo[1]) : string.Empty;
+
+    var csb = new NpgsqlConnectionStringBuilder
+    {
+        Host = uri.Host,
+        Port = uri.IsDefaultPort ? 5432 : uri.Port,
+        Database = uri.AbsolutePath.Trim('/'),
+        Username = username,
+        Password = password,
+        SslMode = SslMode.Require,
+    };
+
+    var query = uri.Query.TrimStart('?');
+    if (!string.IsNullOrWhiteSpace(query))
+    {
+        foreach (var pair in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var kv = pair.Split('=', 2);
+            var k = Uri.UnescapeDataString(kv[0]).Trim().ToLowerInvariant();
+            var v = kv.Length > 1 ? Uri.UnescapeDataString(kv[1]).Trim() : string.Empty;
+            if (k == "sslmode" && Enum.TryParse<SslMode>(v, true, out var parsedSsl))
+            {
+                csb.SslMode = parsedSsl;
+            }
+        }
+    }
+
+    return csb.ConnectionString;
 }
 
 public partial class Program { }

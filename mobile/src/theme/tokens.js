@@ -20,10 +20,11 @@ export const COLORS = {
 
   gradient: ['#FF3B4E', '#FF8A2B'],
   coral: '#FF3B4E',
+  coralText: '#C81E35',
   amber: '#FF8A2B',
 
   textPrimary: '#0F172A',
-  textMuted: '#64748B',
+  textMuted: '#475569',
   textOnNavy: '#F8FAFC',
   textMutedOnNavy: '#94A3B8',
 

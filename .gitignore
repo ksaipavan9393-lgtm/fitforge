@@ -8,8 +8,8 @@ logs/
 *.log
 
 # Dependency files
-/ yarn.lock
-/p package-lock.json
+/yarn.lock
+/package-lock.json
 
 # Environment variables
 .env*
@@ -40,6 +40,14 @@ obj/
 .expo/
 .reticle/
 TestResults/
+*.apk
+*.aab
+*.release.keystore
+mobile/android/app/build/
+mobile/android/build/
+mobile/android/.gradle/
+mobile/android/app/src/main/assets/
+.kotlin/
 
 # Runtime artifacts
 /.cache/
