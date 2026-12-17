@@ -23,10 +23,10 @@ public class MeasurementsController : ControllerBase
     }
 
     public record CreateMeasurementRequest(
-        string? Type,
+        [MaxLength(40)] string? Type,
         [Range(1, 500)] double Value,
-        string? Unit,
-        string? Date);
+        [MaxLength(24)] string? Unit,
+        [MaxLength(32)] string? Date);
 
     private int GetAuthenticatedUserId()
     {
@@ -38,7 +38,7 @@ public class MeasurementsController : ControllerBase
 
     [HttpGet]
     [ProducesResponseType(StatusCodes.Status200OK)]
-    public async Task<IActionResult> GetMeasurements([FromQuery] string type = "weight", [FromQuery] int limit = 30)
+    public async Task<IActionResult> GetMeasurements([FromQuery] [MaxLength(40)] string type = "weight", [FromQuery] int limit = 30)
     {
         var userId = GetAuthenticatedUserId();
         var normalizedType = string.IsNullOrWhiteSpace(type) ? "weight" : type.Trim().ToLowerInvariant();

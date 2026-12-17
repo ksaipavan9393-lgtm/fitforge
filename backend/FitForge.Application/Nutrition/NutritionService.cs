@@ -7,6 +7,7 @@ using FitForge.Domain;
 using FitForge.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace FitForge.Application.Nutrition;
 
@@ -20,8 +21,9 @@ public class NutritionService : FoodService, INutritionService
         FitForgeDbContext context,
         IHttpContextAccessor httpContextAccessor,
         IHttpClientFactory? httpClientFactory = null,
-        IAIClient? aiClient = null)
-        : base(context, httpClientFactory)
+        IAIClient? aiClient = null,
+        IMemoryCache? memoryCache = null)
+        : base(context, httpClientFactory, memoryCache)
     {
         _context = context;
         _httpContextAccessor = httpContextAccessor;

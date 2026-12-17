@@ -29,7 +29,9 @@ public class NutritionController : ControllerBase
     [HttpGet("foods")]
     [HttpGet("/api/foods")]
     [AllowAnonymous]
+    [EnableRateLimiting("foods")]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<ActionResult<IEnumerable<FoodItemDto>>> GetFoods(
         [FromQuery] string? q = null,
         [FromQuery] string? category = null,

@@ -23,7 +23,7 @@ public class ActivityController : ControllerBase
         _context = context;
     }
 
-    public record UpdateStepsRequest([Range(0, 200000)] int? Steps, [Range(-50000, 100000)] int? DeltaSteps, string? Date);
+    public record UpdateStepsRequest([Range(0, 200000)] int? Steps, [Range(-50000, 100000)] int? DeltaSteps, [MaxLength(32)] string? Date);
 
     private int GetAuthenticatedUserId()
     {

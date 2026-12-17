@@ -64,6 +64,7 @@ public class LogWaterRequest
 {
     [Range(-2000, 5000)]
     public int AmountMl { get; set; }
+    [MaxLength(32)]
     public string? Date { get; set; }
 }
 

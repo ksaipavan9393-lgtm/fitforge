@@ -29,6 +29,7 @@ public class AuthController : ControllerBase
     private const int MaxOtpAttempts = 5;
     private static readonly TimeSpan LockoutDuration = TimeSpan.FromMinutes(15);
     private const string DisabledGuestHash = "!GUEST_ACCOUNT_NO_PASSWORD!";
+    private const string GuestSecretHashPrefix = "!GUEST!";
     private static readonly ConcurrentDictionary<string, int> OtpAttemptTracker = new(StringComparer.Ordinal);
 
     private readonly IAuthService _authService;
@@ -54,32 +55,51 @@ public class AuthController : ControllerBase
     public record ForgotPasswordRequest([Required, EmailAddress, MaxLength(160)] string Email);
     public record VerifyResetCodeRequest([Required, EmailAddress, MaxLength(160)] string Email, [Required, MaxLength(16)] string Code);
     public record ResetPasswordRequest([Required, EmailAddress, MaxLength(160)] string Email, [MaxLength(128)] string? Token, [MaxLength(16)] string? Code, [Required, MinLength(8), MaxLength(128)] string NewPassword);
-    public record GuestSessionRequest([Required, MinLength(16), MaxLength(128)] string DeviceId);
+    public record GuestSessionRequest(
+        [Required, MinLength(16), MaxLength(128)] string DeviceId,
+        [MaxLength(128)] string? GuestSecret = null,
+        [MaxLength(256)] string? RefreshToken = null);
 
     [HttpPost("guest")]
     [AllowAnonymous]
-    [EnableRateLimiting("auth")]
+    [EnableRateLimiting("guest")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public IActionResult CreateOrResumeGuest([FromBody] GuestSessionRequest request)
     {
-        if (!ModelState.IsValid || string.IsNullOrWhiteSpace(request.DeviceId))
-            return BadRequest(new { error = "Valid deviceId (min 16 characters) is required." });
+        var trimmedDeviceId = request.DeviceId?.Trim() ?? string.Empty;
+        if (!ModelState.IsValid || string.IsNullOrWhiteSpace(trimmedDeviceId) || !HasMinimumEntropy(trimmedDeviceId))
+            return BadRequest(new { error = "Valid high-entropy deviceId (min 16 characters) is required." });
 
-        var deviceHash = HashToken(request.DeviceId.Trim());
+        var deviceHash = HashToken(trimmedDeviceId);
         var guestEmail = $"guest_{deviceHash[..24].ToLowerInvariant()}@fitforge.guest";
 
         var user = _context.Users.FirstOrDefault(u => u.Email == guestEmail);
         var refreshToken = _authService.GenerateRefreshToken();
         var expiryUtc = DateTime.UtcNow.AddDays(30);
+        string? issuedGuestSecret = null;
+
+        if (user != null)
+        {
+            var canResume = VerifyGuestOwnership(user, request.GuestSecret, request.RefreshToken);
+            if (!canResume)
+            {
+                // Avoid blind resumption of an existing guest account from a deviceId alone;
+                // issue a fresh isolated guest account instead.
+                var nonce = Convert.ToHexString(RandomNumberGenerator.GetBytes(6)).ToLowerInvariant();
+                guestEmail = $"guest_{deviceHash[..16].ToLowerInvariant()}_{nonce}@fitforge.guest";
+                user = null;
+            }
+        }
 
         if (user == null)
         {
+            issuedGuestSecret = Convert.ToBase64String(RandomNumberGenerator.GetBytes(24));
             user = new User
             {
                 Email = guestEmail,
                 FullName = "FitForge Athlete",
-                PasswordHash = DisabledGuestHash,
+                PasswordHash = $"{GuestSecretHashPrefix}{HashToken(issuedGuestSecret)}",
                 IsEmailConfirmed = true,
                 RefreshToken = refreshToken,
                 RefreshTokenExpiryTime = expiryUtc,
@@ -124,6 +144,7 @@ public class AuthController : ControllerBase
             user.Email,
             user.FullName,
             isGuest = true,
+            guestSecret = issuedGuestSecret,
             user = new { user.Id, user.Email, user.FullName, isGuest = true }
         });
     }
@@ -231,7 +252,9 @@ public class AuthController : ControllerBase
             user.FailedLoginAttempts = 0;
         }
 
-        if (user.PasswordHash == DisabledGuestHash || !VerifyPassword(request.Password, user.PasswordHash, out var needsRehash))
+        if (user.PasswordHash == DisabledGuestHash ||
+            user.PasswordHash.StartsWith(GuestSecretHashPrefix, StringComparison.Ordinal) ||
+            !VerifyPassword(request.Password, user.PasswordHash, out var needsRehash))
         {
             user.FailedLoginAttempts++;
             if (user.FailedLoginAttempts >= MaxFailedAttempts)
@@ -742,6 +765,40 @@ public class AuthController : ControllerBase
 
         OtpAttemptTracker.TryRemove(attemptKey, out _);
         return true;
+    }
+
+    private static bool HasMinimumEntropy(string value)
+    {
+        return value.Length >= 16 && value.Where(c => !char.IsWhiteSpace(c)).Distinct().Count() >= 6;
+    }
+
+    private bool VerifyGuestOwnership(User user, string? guestSecret, string? refreshToken)
+    {
+        if (!string.IsNullOrWhiteSpace(guestSecret) &&
+            user.PasswordHash.StartsWith(GuestSecretHashPrefix, StringComparison.Ordinal))
+        {
+            var expectedHex = user.PasswordHash[GuestSecretHashPrefix.Length..];
+            var suppliedHex = HashToken(guestSecret);
+            if (expectedHex.Length == suppliedHex.Length &&
+                CryptographicOperations.FixedTimeEquals(
+                    Encoding.UTF8.GetBytes(expectedHex),
+                    Encoding.UTF8.GetBytes(suppliedHex)))
+            {
+                return true;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(refreshToken))
+        {
+            var cleanRefresh = refreshToken.Trim();
+            var hasActiveToken = _context.RefreshTokens
+                .AsNoTracking()
+                .Any(r => r.UserId == user.Id && r.Token == cleanRefresh && !r.IsRevoked && r.Expires > DateTime.UtcNow);
+            if (hasActiveToken)
+                return true;
+        }
+
+        return false;
     }
 
     private static string HashToken(string rawToken)

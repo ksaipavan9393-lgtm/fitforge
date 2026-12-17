@@ -32,12 +32,13 @@ public class CreateCustomFoodRequest
     [Required, MinLength(2), MaxLength(120)]
     public string Name { get; set; } = string.Empty;
 
+    [MaxLength(400)]
     public string? Description { get; set; }
 
     [MaxLength(64)]
     public string? Barcode { get; set; }
 
-    [Required]
+    [Required, MaxLength(64)]
     public string Category { get; set; } = "ingredient";
 
     [Range(0, 1200)]

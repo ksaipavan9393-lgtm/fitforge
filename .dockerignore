@@ -1,0 +1,16 @@
+.env
+.env*
+*.db
+*.db-wal
+*.db-shm
+*.db*
+*.apk
+*.aab
+*.release.keystore
+mobile/
+**/bin/
+**/obj/
+**/.vs/
+.git/
+TestResults/
+scripts/

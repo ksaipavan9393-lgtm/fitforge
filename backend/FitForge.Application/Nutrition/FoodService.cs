@@ -1,9 +1,10 @@
+using System.Net.Http;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using FitForge.Domain;
 using FitForge.Infrastructure;
 using Microsoft.EntityFrameworkCore;
-using System.Net.Http;
-using System.Text.Json;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace FitForge.Application.Nutrition;
 
@@ -11,11 +12,16 @@ public class FoodService : IFoodService
 {
     private readonly FitForgeDbContext _context;
     private readonly IHttpClientFactory? _httpClientFactory;
+    private readonly IMemoryCache? _memoryCache;
 
-    public FoodService(FitForgeDbContext context, IHttpClientFactory? httpClientFactory = null)
+    public FoodService(
+        FitForgeDbContext context,
+        IHttpClientFactory? httpClientFactory = null,
+        IMemoryCache? memoryCache = null)
     {
         _context = context;
         _httpClientFactory = httpClientFactory;
+        _memoryCache = memoryCache;
     }
 
     private static FoodItemDto ToDto(FoodItem f) => ToDto(f, false, null);
@@ -156,6 +162,7 @@ public class FoodService : IFoodService
 
         if (!string.IsNullOrWhiteSpace(trimmedQ) &&
             trimmedQ.Length >= 3 &&
+            trimmedQ.Length <= 80 &&
             localMatches.Count < 8 &&
             _httpClientFactory != null)
         {
@@ -171,8 +178,26 @@ public class FoodService : IFoodService
         List<FoodItemDto> existing,
         CancellationToken cancellationToken)
     {
-        var results = new List<FoodItemDto>();
         var existingNames = existing.Select(x => x.Name.ToLowerInvariant()).ToHashSet();
+        var cacheKey = $"off_search:{query.Trim().ToLowerInvariant()}";
+
+        if (_memoryCache != null &&
+            _memoryCache.TryGetValue(cacheKey, out List<FoodItemDto>? cachedItems) &&
+            cachedItems != null)
+        {
+            return cachedItems
+                .Where(item =>
+                {
+                    var baseName = item.Name.Split(" (", 2)[0].ToLowerInvariant();
+                    return !existingNames.Contains(item.Name.ToLowerInvariant()) &&
+                           !existingNames.Contains(baseName);
+                })
+                .Take(10)
+                .ToList();
+        }
+
+        var fetchedItems = new List<FoodItemDto>();
+        var cacheTtl = TimeSpan.FromMinutes(8);
 
         try
         {
@@ -182,78 +207,91 @@ public class FoodService : IFoodService
 
             var url = $"cgi/search.pl?search_terms={Uri.EscapeDataString(query)}&search_simple=1&action=process&json=1&page_size=15";
             using var response = await client.GetAsync(url, timeoutCts.Token);
-            if (!response.IsSuccessStatusCode)
-                return results;
-
-            await using var stream = await response.Content.ReadAsStreamAsync(timeoutCts.Token);
-            using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: timeoutCts.Token);
-
-            if (!doc.RootElement.TryGetProperty("products", out var products) ||
-                products.ValueKind != JsonValueKind.Array)
+            if (response.IsSuccessStatusCode)
             {
-                return results;
-            }
+                await using var stream = await response.Content.ReadAsStreamAsync(timeoutCts.Token);
+                using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: timeoutCts.Token);
 
-            int idx = 1;
-            foreach (var prod in products.EnumerateArray())
-            {
-                var name = prod.TryGetProperty("product_name", out var nameEl)
-                    ? nameEl.GetString()?.Trim()
-                    : null;
-
-                if (string.IsNullOrWhiteSpace(name) || name.Length < 2)
-                    continue;
-
-                if (existingNames.Contains(name.ToLowerInvariant()))
-                    continue;
-
-                if (!prod.TryGetProperty("nutriments", out var nutriments) ||
-                    nutriments.ValueKind != JsonValueKind.Object)
+                if (doc.RootElement.TryGetProperty("products", out var products) &&
+                    products.ValueKind == JsonValueKind.Array)
                 {
-                    continue;
+                    var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    int idx = 1;
+                    foreach (var prod in products.EnumerateArray())
+                    {
+                        var name = prod.TryGetProperty("product_name", out var nameEl)
+                            ? nameEl.GetString()?.Trim()
+                            : null;
+
+                        if (string.IsNullOrWhiteSpace(name) || name.Length < 2)
+                            continue;
+
+                        if (!seenNames.Add(name))
+                            continue;
+
+                        if (!prod.TryGetProperty("nutriments", out var nutriments) ||
+                            nutriments.ValueKind != JsonValueKind.Object)
+                        {
+                            continue;
+                        }
+
+                        var kcal = ReadNutriment(nutriments, "energy-kcal_100g");
+                        var protein = ReadNutriment(nutriments, "proteins_100g");
+                        var carbs = ReadNutriment(nutriments, "carbohydrates_100g");
+                        var fat = ReadNutriment(nutriments, "fat_100g");
+
+                        if (kcal <= 0 && protein <= 0 && carbs <= 0 && fat <= 0)
+                            continue;
+
+                        var brand = prod.TryGetProperty("brands", out var brandEl)
+                            ? brandEl.GetString()?.Split(',')[0]?.Trim()
+                            : null;
+
+                        fetchedItems.Add(new FoodItemDto
+                        {
+                            Id = -(idx++),
+                            Name = string.IsNullOrWhiteSpace(brand) ? name : $"{name} ({brand})",
+                            Description = "Open Food Facts live match",
+                            CaloriesPer100g = (int)Math.Round(Math.Clamp(kcal, 0, 1200)),
+                            ProteinPer100g = (int)Math.Round(Math.Clamp(protein, 0, 100)),
+                            CarbsPer100g = (int)Math.Round(Math.Clamp(carbs, 0, 100)),
+                            FatPer100g = (int)Math.Round(Math.Clamp(fat, 0, 100)),
+                            Category = "openfoodfacts",
+                            Origin = "international",
+                            IsVegetarian = true,
+                            IsVegan = false,
+                            ServingSizeDefault = 100,
+                            Source = "openfoodfacts",
+                            IsExternal = true
+                        });
+
+                        if (fetchedItems.Count >= 15)
+                            break;
+                    }
                 }
-
-                var kcal = ReadNutriment(nutriments, "energy-kcal_100g");
-                var protein = ReadNutriment(nutriments, "proteins_100g");
-                var carbs = ReadNutriment(nutriments, "carbohydrates_100g");
-                var fat = ReadNutriment(nutriments, "fat_100g");
-
-                if (kcal <= 0 && protein <= 0 && carbs <= 0 && fat <= 0)
-                    continue;
-
-                var brand = prod.TryGetProperty("brands", out var brandEl)
-                    ? brandEl.GetString()?.Split(',')[0]?.Trim()
-                    : null;
-
-                existingNames.Add(name.ToLowerInvariant());
-                results.Add(new FoodItemDto
-                {
-                    Id = -(idx++),
-                    Name = string.IsNullOrWhiteSpace(brand) ? name : $"{name} ({brand})",
-                    Description = "Open Food Facts live match",
-                    CaloriesPer100g = (int)Math.Round(Math.Clamp(kcal, 0, 1200)),
-                    ProteinPer100g = (int)Math.Round(Math.Clamp(protein, 0, 100)),
-                    CarbsPer100g = (int)Math.Round(Math.Clamp(carbs, 0, 100)),
-                    FatPer100g = (int)Math.Round(Math.Clamp(fat, 0, 100)),
-                    Category = "openfoodfacts",
-                    Origin = "international",
-                    IsVegetarian = true,
-                    IsVegan = false,
-                    ServingSizeDefault = 100,
-                    Source = "openfoodfacts",
-                    IsExternal = true
-                });
-
-                if (results.Count >= 10)
-                    break;
             }
         }
         catch
         {
-            // Offline or timeout fallback: return local SQLite matches only.
+            // Offline or timeout fallback: cache negative result briefly to avoid repeated outbound spikes.
+            cacheTtl = TimeSpan.FromMinutes(5);
         }
 
-        return results;
+        _memoryCache?.Set(cacheKey, fetchedItems, new MemoryCacheEntryOptions
+        {
+            AbsoluteExpirationRelativeToNow = cacheTtl,
+            Size = 1
+        });
+
+        return fetchedItems
+            .Where(item =>
+            {
+                var baseName = item.Name.Split(" (", 2)[0].ToLowerInvariant();
+                return !existingNames.Contains(item.Name.ToLowerInvariant()) &&
+                       !existingNames.Contains(baseName);
+            })
+            .Take(10)
+            .ToList();
     }
 
     private static double ReadNutriment(JsonElement nutriments, string key)

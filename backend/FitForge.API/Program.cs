@@ -57,6 +57,7 @@ else
 }
 
 builder.Services.AddHttpContextAccessor();
+builder.Services.AddMemoryCache(options => options.SizeLimit = 2048);
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 builder.Services.AddControllers();
@@ -77,6 +78,54 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(httpContext =>
+    {
+        var path = httpContext.Request.Path;
+        var ipKey = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+
+        if (path.Equals("/api/auth/guest", StringComparison.OrdinalIgnoreCase))
+        {
+            return RateLimitPartition.GetFixedWindowLimiter($"ip_guest_hr:{ipKey}", _ => new FixedWindowRateLimiterOptions
+            {
+                Window = TimeSpan.FromHours(1),
+                PermitLimit = 10,
+                QueueLimit = 0
+            });
+        }
+
+        if (path.StartsWithSegments("/api/ai", StringComparison.OrdinalIgnoreCase))
+        {
+            return RateLimitPartition.GetFixedWindowLimiter($"ip_ai:{ipKey}", _ => new FixedWindowRateLimiterOptions
+            {
+                Window = TimeSpan.FromMinutes(1),
+                PermitLimit = 35,
+                QueueLimit = 0
+            });
+        }
+
+        if (path.StartsWithSegments("/api/nutrition/scan-photo", StringComparison.OrdinalIgnoreCase))
+        {
+            return RateLimitPartition.GetFixedWindowLimiter($"ip_vision:{ipKey}", _ => new FixedWindowRateLimiterOptions
+            {
+                Window = TimeSpan.FromMinutes(1),
+                PermitLimit = 15,
+                QueueLimit = 0
+            });
+        }
+
+        if (path.StartsWithSegments("/api/foods/barcode", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWithSegments("/api/nutrition/foods/barcode", StringComparison.OrdinalIgnoreCase))
+        {
+            return RateLimitPartition.GetFixedWindowLimiter($"ip_barcode:{ipKey}", _ => new FixedWindowRateLimiterOptions
+            {
+                Window = TimeSpan.FromMinutes(1),
+                PermitLimit = 35,
+                QueueLimit = 0
+            });
+        }
+
+        return RateLimitPartition.GetNoLimiter("none");
+    });
     options.AddPolicy("auth", httpContext =>
     {
         var ipKey = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
@@ -87,6 +136,16 @@ builder.Services.AddRateLimiter(options =>
             QueueLimit = 0
         });
     });
+    options.AddPolicy("guest", httpContext =>
+    {
+        var ipKey = $"guest:{httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown"}";
+        return RateLimitPartition.GetFixedWindowLimiter(ipKey, _ => new FixedWindowRateLimiterOptions
+        {
+            Window = TimeSpan.FromMinutes(1),
+            PermitLimit = 5,
+            QueueLimit = 0
+        });
+    });
     options.AddPolicy("otp", httpContext =>
     {
         var ipKey = $"otp:{httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown"}";
@@ -94,6 +153,16 @@ builder.Services.AddRateLimiter(options =>
         {
             Window = TimeSpan.FromMinutes(1),
             PermitLimit = 10,
+            QueueLimit = 0
+        });
+    });
+    options.AddPolicy("foods", httpContext =>
+    {
+        var ipKey = $"foods:{httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown"}";
+        return RateLimitPartition.GetFixedWindowLimiter(ipKey, _ => new FixedWindowRateLimiterOptions
+        {
+            Window = TimeSpan.FromMinutes(1),
+            PermitLimit = 30,
             QueueLimit = 0
         });
     });
